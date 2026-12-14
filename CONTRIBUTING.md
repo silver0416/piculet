@@ -43,6 +43,20 @@ cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
 
+## Commit Messages
+
+Write commit messages in English, following [Conventional Commits](https://www.conventionalcommits.org/): `feat: add translation memory`, `fix(ocr): keep text inside the block`. Common types are `feat`, `fix`, `docs`, `refactor`, `test`, `perf`, `build`, `ci`, and `chore`.
+
+## Releasing
+
+Releases are built on the maintainer's machine and uploaded as a draft:
+
+1. Update the version in `Cargo.toml` and add a matching section to `CHANGELOG.md`, then commit and push to `main`.
+2. Run `powershell -ExecutionPolicy Bypass -File scripts/release.ps1`. It runs the tests, builds the portable executable with local paths removed, verifies it, creates the tag `v<version>`, and uploads a draft release. Add `-NoUpload` to build and verify without tagging or uploading.
+3. Review the draft on GitHub and publish it.
+
+The `Release` workflow does the same on a GitHub runner and is kept as a fallback. Run it manually from a pushed version tag.
+
 ---
 
 # 參與貢獻
@@ -89,3 +103,17 @@ cargo run --example ui_preview -- streaming
 cargo test --workspace
 cargo clippy --workspace --all-targets
 ```
+
+## Commit 訊息
+
+Commit 訊息請以英文撰寫，並採用 [Conventional Commits](https://www.conventionalcommits.org/) 格式，例如 `feat: add translation memory`、`fix(ocr): keep text inside the block`。常用的類型有 `feat`、`fix`、`docs`、`refactor`、`test`、`perf`、`build`、`ci`、`chore`。
+
+## 發布
+
+發布版本由維護者在本機建置，並上傳為草稿：
+
+1. 更新 `Cargo.toml` 的版本號，並在 `CHANGELOG.md` 新增對應的段落，commit 後推送至 `main`。
+2. 執行 `powershell -ExecutionPolicy Bypass -File scripts/release.ps1`。指令碼會執行測試、建置已移除本機路徑的免安裝版、驗證執行檔、建立標籤 `v<版本>`，並上傳草稿 Release。加上 `-NoUpload` 則只建置與驗證，不建立標籤也不上傳。
+3. 在 GitHub 上確認草稿內容後發布。
+
+`Release` 工作流程會在 GitHub 的執行機上執行相同的步驟，保留作為備用；需要時請從已推送的版本標籤手動執行。

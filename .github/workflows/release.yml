@@ -1,10 +1,11 @@
-# 推送 v* 標籤時建置免安裝版，並建立草稿 Release；確認內容後在 GitHub 上手動發布。
+# 備用的發布流程：平常用 scripts/release.ps1 在本機建置並上傳，這裡只在需要由 GitHub 建置時手動執行。
+# 在 Actions 頁面按 Run workflow，「Use workflow from」選已經推上來的 v* 標籤；
+# 會建置免安裝版並建立草稿 Release，確認內容後在 GitHub 上手動發布。該標籤已經有 Release 時會失敗。
 # 程式內更新只認 Piculet.exe 這個檔名，並以 GitHub 提供的 SHA-256 驗證，檔名不可更改。
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,6 +38,9 @@ jobs:
 
       - name: Check version and changelog
         run: |
+          if ($env:GITHUB_REF_TYPE -ne 'tag') {
+            throw "Run this workflow from a version tag, not from $env:GITHUB_REF_TYPE $env:GITHUB_REF_NAME"
+          }
           $metadata = cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json
           $version = ($metadata.packages | Where-Object name -eq 'piculet').version
           if ($env:GITHUB_REF_NAME -ne "v$version") {
