@@ -6,7 +6,7 @@
 //!     [--picker default|shortcut|decision] [--no-key] [--no-favorites] [--top] [--anchor]
 //!     [--opacity 0..100] [--panel WxH] [--styled] [--font 名稱] [--no-check] [--fixed] [--selecting]
 //!     [--no-region-hotkey] [--no-region] [--lang zh-TW|zh-CN|ja|en] [--size WxH]
-//!     [--response-size WxH] [--scale N] [--max-width N] [--screenshot PNG] [--showcase]
+//!     [--response-size WxH] [--scale N] [--max-width N] [--screenshot PNG] [--showcase] [--follow TXT]
 //!     [--fixed-unset] [--repick] [--shortcuts] [--shortcut-open N[:record|picking|preset|capture|send|display]]
 //!     [--send image|text] [--engine windows|paddle] [--paddle none|downloading|installed|failed]
 //!     [--ocr-langs none|nolocal|fake] [--ocr-open] [--ocr-install installing|failed]
@@ -112,6 +112,7 @@
 //!
 //! 拍圖用（`assets/readme/build.py`）：`--screenshot PNG` 換掉假的螢幕截圖；`--max-width N` 字幕最大寬度；
 //! `--showcase`：自訂快捷鍵換成三個設定完整、沒有錯誤的；翻譯記憶只有一份（`showcase_memory`，`Tidewait.exe`）。
+//! `--follow TXT`：不照時間播，畫面停在檔案寫的那一步，檔案一改就換過去（一格一格拍動畫用，見 `follow`）。
 //!
 //! 自訂快捷鍵（`--page hotkey`）：沒給下面的旗標時清單是空的。
 //! - `--shortcuts`：放五個假的（`add_fake_shortcuts`）：0 固定範圍＋送文字＋置頂字幕＋指定模型、1 手動選取＋沒有名稱＋註冊失敗、
@@ -828,6 +829,7 @@ fn main() {
                             | "--response-size"
                             | "--max-width"
                             | "--screenshot"
+                            | "--follow"
                             | "--models"
                             | "--target-language"
                             | "--watch"
@@ -874,6 +876,7 @@ fn main() {
     }
     let max_width = arg_value(&args, "--max-width").and_then(|v| v.parse::<f32>().ok());
     let showcase = args.iter().any(|a| a == "--showcase");
+    let follow_path = arg_value(&args, "--follow");
     let picker = arg_value(&args, "--picker");
     let update = arg_value(&args, "--update");
     let no_key = args.iter().any(|a| a == "--no-key");
@@ -906,6 +909,8 @@ fn main() {
             .map(|png| Arc::new(Image::from_bytes(ImageFormat::Png, png))),
         blocks: arg_value(&args, "--overlay-blocks").and_then(|path| std::fs::read_to_string(path).ok()).and_then(|text| read_blocks(&text)),
         backdrop: !args.iter().any(|a| a == "--no-backdrop"),
+        follow: follow_path.clone(),
+        scale,
     };
     let shortcuts = watch.is_some() || shortcut_display.is_some() || shortcut_open.is_some() || picker.as_deref() == Some("shortcut") || args.iter().any(|a| a == "--shortcuts");
     let top = args.iter().any(|a| a == "--top");
@@ -1225,6 +1230,21 @@ fn main() {
             })
             .detach();
         }
+        if let Some(path) = follow_path {
+            let mode = watch.is_some().then_some(watch_in);
+            if let Some(mode) = mode {
+                let status = WatchStatus {
+                    shortcut_id: "shortcut-0".into(),
+                    display_mode: mode,
+                    monitor: None,
+                    app: watch_app,
+                    paused: None,
+                    lines: 0,
+                };
+                state.update(cx, |s, cx| s.preview_set_watch(Some(status), cx));
+            }
+            return follow(cx, path, move |step, cx| follow_step(&state, mode, step, cx));
+        }
         match &watch {
             Some(kind) => run_watch(cx, state, kind, watch_in, watch_app.clone()),
             None => run_scene(cx, state, scene.clone(), engine, choice.clone()),
@@ -1497,6 +1517,10 @@ struct OverlayPreview {
     /// `--overlay-blocks`：範圍的寬、高與各塊文字。
     blocks: Option<(u32, u32, Vec<OverlayBlock>)>,
     backdrop: bool,
+    /// `--follow`。
+    follow: Option<String>,
+    /// `--scale`：只影響工具列（覆蓋層照實體像素畫）。
+    scale: Option<f32>,
 }
 
 /// `--overlay-blocks` 的檔案：第一行是範圍的 `寬 高`，之後一行一塊，用 Tab 分開：
@@ -1571,6 +1595,33 @@ fn run_overlay(cx: &mut App, state: Entity<AppState>, kind: String, preview: Ove
             };
             if cx.update(|cx| start_overlay_session(&state, rect, phase, shown, cx)).is_err() {
                 return;
+            }
+            if let Some(scale) = preview.scale {
+                // 等視窗擺好。
+                sleep(cx, 800).await;
+                cx.update(|cx| force_scale(cx, scale)).ok();
+            }
+            if let Some(path) = preview.follow.clone() {
+                // 每一步是譯好幾塊；全部譯好就是完成。
+                let (state, blocks) = (state.clone(), blocks.clone());
+                cx.update(|cx| {
+                    follow(cx, path, move |step, cx| {
+                        let Ok(done) = step.parse::<usize>() else { return };
+                        let blocks = blocks.iter().enumerate();
+                        let blocks = blocks.map(|(i, b)| OverlayBlock { translation: b.translation.clone().filter(|_| i < done), ..b.clone() });
+                        let overlay = Overlay { rect, blocks: blocks.collect(), showing_original: false };
+                        state.update(cx, |s, cx| {
+                            set_overlay(s, Some(overlay), cx);
+                            if let Some(current) = s.current.as_mut() {
+                                current.phase = Phase::Streaming;
+                            }
+                        });
+                        if done >= total {
+                            finish_overlay_session(&state, Phase::Done, cx);
+                        }
+                    })
+                })
+                .ok();
             }
             if kind != "demo" {
                 // 視窗管理要一直留著。
@@ -2419,6 +2470,68 @@ fn run_watch(cx: &mut App, state: Entity<AppState>, kind: &str, mode: DisplayMod
             })
             .detach();
         }
+    }
+}
+
+/// `--follow`：檔案的第一行（要有換行才算寫完）變了就交給 `apply`。
+fn follow(cx: &mut App, path: String, mut apply: impl FnMut(&str, &mut App) + 'static) {
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let mut shown = String::new();
+        loop {
+            if let Ok(text) = std::fs::read_to_string(&path)
+                && let Some((step, _)) = text.split_once('\n')
+                && step != shown
+            {
+                if cx.update(|cx| apply(step, cx)).is_err() {
+                    return;
+                }
+                shown = step.into();
+            }
+            sleep(cx, 15).await;
+        }
+    })
+    .detach();
+}
+
+/// 一步的樣子，用 Tab 分開：
+/// - `say 第幾句 waiting|streaming|done 文字`：換句時開新的一筆，不然只換文字與狀態。`mode` 是連續翻譯顯示在哪裡。
+/// - `terms N`：翻譯記憶只留最早的 N 個術語。
+fn follow_step(state: &Entity<AppState>, mode: Option<DisplayMode>, step: &str, cx: &mut App) {
+    match step.split('\t').collect::<Vec<_>>()[..] {
+        ["say", line, phase, text] => {
+            let line = line.parse::<usize>().unwrap_or(0);
+            let phase = match phase {
+                "waiting" => Phase::Waiting,
+                "streaming" => Phase::Streaming,
+                _ => Phase::Done,
+            };
+            let count = state.read(cx).history.len() + usize::from(state.read(cx).current.is_some());
+            if count < line {
+                match mode {
+                    Some(mode) => {
+                        set_watch(state, mode, line as u64, false, cx);
+                        new_line(state, "", mode, Phase::Waiting, "", cx);
+                    }
+                    None => new_session(state, &preset("translate"), Phase::Waiting, "", true, cx),
+                }
+            }
+            state.update(cx, |s, _| {
+                if let Some(cur) = s.current.as_mut() {
+                    cur.text = text.into();
+                }
+            });
+            set_phase(state, phase, cx);
+        }
+        ["terms", count] => {
+            let mut profile = showcase_memory();
+            // 最後一個當作剛剛自動加進來的：還沒有人鎖定。
+            if let Some(newest) = profile.terms.last_mut() {
+                newest.locked = false;
+            }
+            profile.terms.truncate(count.parse().unwrap_or(usize::MAX));
+            state.update(cx, |s, cx| s.save_memory_profile(profile, cx)).ok();
+        }
+        _ => eprintln!("--follow 看不懂：{step}"),
     }
 }
 

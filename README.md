@@ -25,7 +25,7 @@
 </div>
 
 <p align="center">
-  <img src="assets/readme/en/hero.png" alt="Piculet subtitle overlay and response window">
+  <img src="assets/readme/en/demo-capture.gif" alt="Selecting text on the screen and reading its translation in a subtitle" width="760">
 </p>
 
 ## Download
@@ -43,6 +43,63 @@ See [GitHub Releases](https://github.com/silver0416/piculet/releases/latest) for
   ```
 - **Uninstall**: Disable **Launch at startup** under **Settings → General**, select **Quit** from the system tray menu, and delete `Piculet.exe`, `%APPDATA%\Piculet` (settings), and `%LOCALAPPDATA%\Piculet` (optional PaddleOCR models).
 
+## Highlights
+
+### Capture and response
+
+Press a shortcut and drag over any text on the screen. The translation streams into an always-on-top subtitle that never takes focus away from your app or game. For longer answers, use the response window to read, copy, regenerate with another prompt, or look back at earlier results.
+
+<p align="center">
+  <img src="assets/readme/en/response.png" alt="Response window" width="560"><br>
+  <sub>Response window</sub>
+</p>
+
+### Continuous translation
+
+Mark the dialogue box once and press the shortcut once. From then on, the subtitle follows every new line by itself until you stop it.
+
+<p align="center">
+  <img src="assets/readme/en/demo-continuous.gif" alt="The subtitle updating by itself as each line of dialogue changes" width="760">
+</p>
+
+### Over the original
+
+Menus, notices, and item lists are translated right where they are, in colors that match the screen. You can switch back to the original at any time, and the translation closes by itself when the screen changes.
+
+<p align="center">
+  <img src="assets/readme/en/demo-overlay.gif" alt="Translations covering the original text, then closing when the screen changes" width="760">
+</p>
+
+### Translation memory
+
+During continuous translation with an AI model, Piculet remembers how the names and terms of each app or game were translated, so a place mentioned in chapter 2 still has the same name in chapter 7. Every entry can be reviewed, edited, and locked.
+
+<p align="center">
+  <img src="assets/readme/en/demo-memory.gif" alt="A place name entering translation memory and keeping the same translation in a later chapter" width="760">
+</p>
+
+<p align="center">
+  <img src="assets/readme/en/memory.png" alt="Translation memory" width="560"><br>
+  <sub>Terms in translation memory</sub>
+</p>
+
+### More
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/en/models.png" alt="Model picker"><br>
+      <strong>Translate without an API key</strong><br>
+      Choose Google Translate or Microsoft Translator to translate for free, or add an API key to use any OpenRouter model.
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/en/shortcuts.png" alt="Custom shortcuts"><br>
+      <strong>A shortcut for each task</strong><br>
+      Give each shortcut its own prompt, model, capture area, and display mode: one for game subtitles, another for summarizing documents.
+    </td>
+  </tr>
+</table>
+
 ## Features
 
 - **Flexible screen capture**: Capture the monitor under the cursor, drag to select a region on a frozen screen, or reuse a fixed region; Piculet windows are excluded from captures.
@@ -56,42 +113,6 @@ See [GitHub Releases](https://github.com/silver0416/piculet/releases/latest) for
 - **Subtitle overlay and response window**: Display responses as a non-focus-stealing, resizable floating subtitle or in a full response window with copy, regenerate, and session history.
 - **Built-in and custom prompts**: Edit or reset five built-in prompts (Translate, Answer, Summarize, Explain, Extract text) with `{lang}` substitution, or add your own.
 - **Multilingual UI and in-app updates**: Switch immediately between Traditional Chinese, Simplified Chinese, Japanese, and English, and update in-app with SHA-256 verification.
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/readme/en/models.png" alt="Model picker"><br>
-      <sub>Model browser and favorites</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/readme/en/shortcuts.png" alt="Custom shortcuts"><br>
-      <sub>Custom shortcuts and per-shortcut profiles</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="assets/readme/en/response.png" alt="Response window" width="560"><br>
-  <sub>Streaming response window</sub>
-</p>
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/readme/en/continuous.png" alt="Continuous translation"><br>
-      <sub>Continuous translation with subtitles</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/readme/en/overlay.png" alt="Over the original"><br>
-      <sub>Over the original</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="assets/readme/en/memory.png" alt="Translation memory" width="560"><br>
-  <sub>Terms in translation memory</sub>
-</p>
 
 ## Getting Started
 

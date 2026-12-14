@@ -25,7 +25,7 @@
 </div>
 
 <p align="center">
-  <img src="assets/readme/ja/hero.png" alt="Piculet の字幕オーバーレイと応答ウィンドウ">
+  <img src="assets/readme/ja/demo-capture.gif" alt="画面上の文字を範囲選択し、訳文を字幕で表示する様子" width="760">
 </p>
 
 ## ダウンロード
@@ -43,6 +43,63 @@
   ```
 - **アンインストール**：「設定 → 一般」で「Windows の起動時に自動起動」をオフにし、通知領域の右クリックメニューから「終了」を選んだあと、`Piculet.exe`、設定フォルダ `%APPDATA%\Piculet`、モデルフォルダ `%LOCALAPPDATA%\Piculet`（PaddleOCR をダウンロードした場合）を削除します。
 
+## 特長
+
+### キャプチャと応答
+
+ショートカットを押して画面上の文字をドラッグで囲むと、訳文が最前面の字幕に順次表示されます。使用中のアプリやゲームのフォーカスを奪うことはありません。長い内容は応答ウィンドウで読むことができ、コピー、プロンプトを変えた再生成、以前の結果の確認にも対応しています。
+
+<p align="center">
+  <img src="assets/readme/ja/response.png" alt="応答ウィンドウ" width="560"><br>
+  <sub>応答ウィンドウ</sub>
+</p>
+
+### 連続翻訳
+
+台詞の範囲を一度指定してショートカットを一度押すだけで、以降は台詞が切り替わるたびに、停止するまで字幕が自動的に更新されます。
+
+<p align="center">
+  <img src="assets/readme/ja/demo-continuous.gif" alt="台詞が切り替わるたびに字幕が自動で更新される様子" width="760">
+</p>
+
+### 原文に重ねる
+
+メニュー、お知らせ、アイテム一覧の訳文を、画面に合わせた背景色と文字色で原文の位置に直接表示します。いつでも原文に切り替えられ、画面が変化すると訳文は自動的に閉じます。
+
+<p align="center">
+  <img src="assets/readme/ja/demo-overlay.gif" alt="訳文が原文の位置に重なり、画面が変わると自動で閉じる様子" width="760">
+</p>
+
+### 翻訳メモリ
+
+AI モデルで連続翻訳を行うと、Piculet はアプリやゲームごとに固有名詞や用語の訳し方を記憶します。第 2 章に出てきた地名は、第 7 章でも同じ訳語で表示されます。すべての項目を確認・編集・ロックできます。
+
+<p align="center">
+  <img src="assets/readme/ja/demo-memory.gif" alt="地名が翻訳メモリに加わり、後の章でも同じ訳語が使われる様子" width="760">
+</p>
+
+<p align="center">
+  <img src="assets/readme/ja/memory.png" alt="翻訳メモリの画面" width="560"><br>
+  <sub>翻訳メモリの用語一覧</sub>
+</p>
+
+### その他の機能
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/ja/models.png" alt="モデル選択画面"><br>
+      <strong>API キーなしで翻訳</strong><br>
+      Google 翻訳または Microsoft 翻訳を選ぶと無料で翻訳できます。API キーを追加すると、OpenRouter のすべてのモデルを利用できます。
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/ja/shortcuts.png" alt="カスタムショートカット画面"><br>
+      <strong>用途ごとのショートカット</strong><br>
+      ショートカットごとにプロンプト、モデル、キャプチャ範囲、表示方法を指定できます。ゲームの字幕用と文書の要約用を使い分けることも可能です。
+    </td>
+  </tr>
+</table>
+
 ## 主な機能
 
 - **柔軟な画面キャプチャ**：カーソルのある画面全体、静止画面での範囲ドラッグ選択、固定範囲のキャプチャに対応し、Piculet 自身のウィンドウは写り込みません。
@@ -56,42 +113,6 @@
 - **字幕と応答ウィンドウ**：フォーカスを奪わない最前面字幕（移動・リサイズ・外観カスタマイズ対応）と、コピー・再生成・履歴参照を備えた応答ウィンドウを切り替えられます。
 - **組み込み・カスタムプロンプト**：翻訳・解答・要約・解説・テキスト抽出の 5 種類の編集・復元可能なプロンプトに加え、`{lang}` 置換に対応したカスタムプロンプトを作成できます。
 - **多言語 UI とアプリ内更新**：繁體中文・简体中文・日本語・English を即時切り替えでき、SHA-256 検証付きのアプリ内更新に対応しています。
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/readme/ja/models.png" alt="モデル選択画面"><br>
-      <sub>モデル一覧とお気に入り</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/readme/ja/shortcuts.png" alt="カスタムショートカット画面"><br>
-      <sub>カスタムショートカットと個別設定</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="assets/readme/ja/response.png" alt="応答ウィンドウ" width="560"><br>
-  <sub>ストリーミング応答ウィンドウ</sub>
-</p>
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/readme/ja/continuous.png" alt="連続翻訳の画面"><br>
-      <sub>連続翻訳と字幕</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/readme/ja/overlay.png" alt="「原文に重ねる」の画面"><br>
-      <sub>原文に重ねる</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="assets/readme/ja/memory.png" alt="翻訳メモリの画面" width="560"><br>
-  <sub>翻訳メモリの用語一覧</sub>
-</p>
 
 ## はじめに
 

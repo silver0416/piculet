@@ -25,7 +25,7 @@
 </div>
 
 <p align="center">
-  <img src="assets/readme/zh-CN/hero.png" alt="Piculet 置顶字幕与回复窗口示意">
+  <img src="assets/readme/zh-CN/demo-capture.gif" alt="框选画面上的文字，并以置顶字幕显示译文" width="760">
 </p>
 
 ## 下载
@@ -43,6 +43,63 @@
   ```
 - **卸载方式**：先在“设置 → 常规”中关闭“开机时自动启动”，在系统托盘右键菜单中选择“退出”，然后删除 `Piculet.exe`、设置目录 `%APPDATA%\Piculet` 以及模型目录 `%LOCALAPPDATA%\Piculet`（如曾下载 PaddleOCR 模型）。
 
+## 特色功能
+
+### 截取与回复
+
+按下快捷键并框选画面上的文字，译文便会逐字显示在置顶字幕中，且不会抢走应用程序或游戏的焦点。内容较长时可改用回复窗口阅读，并可复制、更换提示词重新生成，或查看此前的结果。
+
+<p align="center">
+  <img src="assets/readme/zh-CN/response.png" alt="回复窗口界面" width="560"><br>
+  <sub>回复窗口</sub>
+</p>
+
+### 连续翻译
+
+只需划定一次对话框的区域、按一次快捷键，之后每换一句台词，字幕便会自动更新为新的译文，直到您停止为止。
+
+<p align="center">
+  <img src="assets/readme/zh-CN/demo-continuous.gif" alt="台词逐句更换时，置顶字幕自动更新译文" width="760">
+</p>
+
+### 覆盖原文
+
+菜单、公告与物品列表的译文直接显示在原文所在位置，并采用与画面相符的底色与文字颜色。您可以随时切换回原文；画面变化时，译文会自动关闭。
+
+<p align="center">
+  <img src="assets/readme/zh-CN/demo-overlay.gif" alt="译文覆盖在原文位置，画面变化后自动关闭" width="760">
+</p>
+
+### 翻译记忆
+
+使用 AI 模型进行连续翻译时，Piculet 会记住各个应用程序或游戏中名称与术语的译法，第二章提到的地名，到了第七章仍是同一个译名。所有条目均可查看、编辑与锁定。
+
+<p align="center">
+  <img src="assets/readme/zh-CN/demo-memory.gif" alt="地名加入翻译记忆后，在后续章节沿用相同译名" width="760">
+</p>
+
+<p align="center">
+  <img src="assets/readme/zh-CN/memory.png" alt="翻译记忆界面" width="560"><br>
+  <sub>翻译记忆的术语列表</sub>
+</p>
+
+### 其他功能
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/zh-CN/models.png" alt="选择模型界面"><br>
+      <strong>无需 API 密钥即可翻译</strong><br>
+      选择 Google 翻译或 Microsoft 翻译即可免费使用；添加 API 密钥后，可使用 OpenRouter 的所有模型。
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/zh-CN/shortcuts.png" alt="自定义快捷键界面"><br>
+      <strong>为每种用途设置快捷键</strong><br>
+      每组快捷键均可指定专属的提示词、模型、截取区域与显示方式，例如一组翻译游戏字幕，另一组摘要文档。
+    </td>
+  </tr>
+</table>
+
 ## 功能
 
 - **灵活屏幕截取**：支持截取光标所在屏幕、冻结画面手动框选及固定区域截取，且 Piculet 自身窗口不会出现在截图中。
@@ -56,42 +113,6 @@
 - **置顶字幕与回复窗口**：置顶字幕不抢占焦点，支持拖动、缩放及外观自定义；回复窗口支持流式查看、复制、重新生成和历史记录。
 - **内置与自定义提示词**：提供翻译、解答、摘要、解释、提取文字五组可修改与还原的内置提示词，支持 `{lang}` 目标语言替换。
 - **多语言与应用内更新**：支持繁體中文、简体中文、日本語与 English 即时切换，内置更新检查、SHA-256 校验与重启自动替换。
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/readme/zh-CN/models.png" alt="选择模型界面"><br>
-      <sub>模型浏览与常用列表</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/readme/zh-CN/shortcuts.png" alt="自定义快捷键界面"><br>
-      <sub>自定义快捷键与独立配置集</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="assets/readme/zh-CN/response.png" alt="回复窗口界面" width="560"><br>
-  <sub>流式回复窗口</sub>
-</p>
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/readme/zh-CN/continuous.png" alt="连续翻译界面"><br>
-      <sub>连续翻译与置顶字幕</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/readme/zh-CN/overlay.png" alt="覆盖原文界面"><br>
-      <sub>覆盖原文</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="assets/readme/zh-CN/memory.png" alt="翻译记忆界面" width="560"><br>
-  <sub>翻译记忆的术语列表</sub>
-</p>
 
 ## 开始使用
 

@@ -25,7 +25,7 @@
 </div>
 
 <p align="center">
-  <img src="assets/readme/zh-TW/hero.png" alt="Piculet 置頂字幕與回應視窗示意">
+  <img src="assets/readme/zh-TW/demo-capture.gif" alt="框選畫面上的文字，並以置頂字幕顯示譯文" width="760">
 </p>
 
 ## 下載
@@ -43,6 +43,63 @@
   ```
 - **移除方式**：先於「設定 → 一般」關閉「開機時自動啟動」，自系統匣右鍵選單選擇「結束」，再刪除 `Piculet.exe`、設定資料夾 `%APPDATA%\Piculet` 與模型資料夾 `%LOCALAPPDATA%\Piculet`（若曾下載 PaddleOCR 模型）。
 
+## 特色功能
+
+### 擷取與回應
+
+按下快捷鍵並框選畫面上的文字，譯文便會逐字顯示於置頂字幕，且不會搶走應用程式或遊戲的焦點。內容較長時可改用回應視窗閱讀，並可複製、更換提示詞重新產生，或查看先前的結果。
+
+<p align="center">
+  <img src="assets/readme/zh-TW/response.png" alt="回應視窗畫面" width="560"><br>
+  <sub>回應視窗</sub>
+</p>
+
+### 連續翻譯
+
+只要劃定一次對話框的範圍、按一次快捷鍵，之後每換一句台詞，字幕便會自動更新為新的譯文，直到您停止為止。
+
+<p align="center">
+  <img src="assets/readme/zh-TW/demo-continuous.gif" alt="台詞逐句更換時，置頂字幕自動更新譯文" width="760">
+</p>
+
+### 覆蓋原文
+
+選單、公告與物品清單的譯文直接顯示於原文所在位置，並採用與畫面相符的底色與文字顏色。您可以隨時切換回原文；畫面變動時，譯文會自動關閉。
+
+<p align="center">
+  <img src="assets/readme/zh-TW/demo-overlay.gif" alt="譯文覆蓋於原文位置，畫面變動後自動關閉" width="760">
+</p>
+
+### 翻譯記憶
+
+以 AI 模型進行連續翻譯時，Piculet 會記住各個應用程式或遊戲中名稱與術語的譯法，第二章提到的地名，到了第七章仍是同一個譯名。所有項目皆可檢視、編輯與鎖定。
+
+<p align="center">
+  <img src="assets/readme/zh-TW/demo-memory.gif" alt="地名加入翻譯記憶後，於後續章節沿用相同譯名" width="760">
+</p>
+
+<p align="center">
+  <img src="assets/readme/zh-TW/memory.png" alt="翻譯記憶畫面" width="560"><br>
+  <sub>翻譯記憶的術語清單</sub>
+</p>
+
+### 其他功能
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="assets/readme/zh-TW/models.png" alt="選擇模型畫面"><br>
+      <strong>不需 API 金鑰即可翻譯</strong><br>
+      選擇 Google 翻譯或 Microsoft 翻譯即可免費使用；加入 API 金鑰後，可使用 OpenRouter 的所有模型。
+    </td>
+    <td width="50%" valign="top">
+      <img src="assets/readme/zh-TW/shortcuts.png" alt="自訂快捷鍵畫面"><br>
+      <strong>為每種用途設定快捷鍵</strong><br>
+      每組快捷鍵皆可指定專屬的提示詞、模型、擷取範圍與顯示方式，例如一組翻譯遊戲字幕，另一組摘要文件。
+    </td>
+  </tr>
+</table>
+
 ## 功能
 
 - **彈性螢幕擷取**：支援游標所在螢幕擷取、凍結畫面手動框選，以及固定範圍擷取，且 Piculet 自身視窗不會出現在截圖中。
@@ -56,42 +113,6 @@
 - **置頂字幕與回應視窗**：置頂字幕不搶占焦點、可拖曳與調整大小並自訂外觀；回應視窗支援串流檢視、複製、重新產生與歷史紀錄。
 - **內建與自訂提示詞**：提供翻譯、解答、摘要、解釋、擷取文字五組可編輯與還原的內建提示詞，並支援 `{lang}` 目標語言替換。
 - **多語言與程式內更新**：支援繁體中文、简体中文、日本語與 English 即時切換，內建更新檢查、SHA-256 驗證與重啟自動替換。
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/readme/zh-TW/models.png" alt="選擇模型畫面"><br>
-      <sub>模型瀏覽與常用清單</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/readme/zh-TW/shortcuts.png" alt="自訂快捷鍵畫面"><br>
-      <sub>自訂快捷鍵與獨立設定集</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="assets/readme/zh-TW/response.png" alt="回應視窗畫面" width="560"><br>
-  <sub>串流回應視窗</sub>
-</p>
-
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="assets/readme/zh-TW/continuous.png" alt="連續翻譯畫面"><br>
-      <sub>連續翻譯與置頂字幕</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="assets/readme/zh-TW/overlay.png" alt="覆蓋原文畫面"><br>
-      <sub>覆蓋原文</sub>
-    </td>
-  </tr>
-</table>
-
-<p align="center">
-  <img src="assets/readme/zh-TW/memory.png" alt="翻譯記憶畫面" width="560"><br>
-  <sub>翻譯記憶的術語清單</sub>
-</p>
 
 ## 開始使用
 
