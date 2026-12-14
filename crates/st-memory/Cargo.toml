@@ -1,0 +1,11 @@
+[package]
+name = "st-memory"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Piculet 的翻譯記憶：每個應用程式一份的術語、角色與情境摘要"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+st-i18n = { path = "../st-i18n" }

@@ -1,0 +1,21 @@
+Piculet
+Copyright 2026 silver0416
+
+This product includes software developed for Piculet
+(https://github.com/silver0416/piculet), licensed under the Apache License,
+Version 2.0 (see LICENSE).
+
+Third-Party Components and Assets
+---------------------------------
+
+- Rust crate dependencies and statically linked third-party libraries (including
+  Microsoft ONNX Runtime, MIT License): see THIRD-PARTY-LICENSES.html attached to
+  each release, or generate it from source using `cargo about generate about.hbs`
+  with `about.toml`.
+- UI icons (`assets/icons/`): Lucide Icons (ISC License) and icons derived from
+  Feather Icons (MIT License); see `assets/icons/LICENSE`.
+- Provider logos (`assets/providers/`): monochrome SVGs derived from LobeHub Icons
+  (MIT License); see `assets/providers/LICENSE`. All depicted brand logos are
+  trademarks of their respective owners.
+- PaddleOCR PP-OCRv5 mobile models (Apache License 2.0, PaddlePaddle): not
+  bundled with Piculet; downloaded on user request from Hugging Face.

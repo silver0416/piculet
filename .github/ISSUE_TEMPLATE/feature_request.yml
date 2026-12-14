@@ -1,0 +1,27 @@
+name: 功能建議 / Feature Request
+description: 提出新功能或改善建議 / Suggest a new feature or improvement
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 使用情境或待解問題 / Problem or Use Case
+      description: 說明目前遇到的限制或想解決的需求。 / Describe the workflow limitation or need you want to address.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 建議方案 / Proposed Solution
+      description: 描述您期望的行為或介面呈現方式。 / Describe the behavior or UX you have in mind.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 其他備選方案或補充 / Alternatives or Additional Context
+    validations:
+      required: false

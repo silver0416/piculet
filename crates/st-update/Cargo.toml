@@ -1,0 +1,12 @@
+[package]
+name = "st-update"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Piculet 的程式內更新：檢查 GitHub Release、下載並驗證、就地替換執行檔"
+
+[dependencies]
+serde_json = "1"
+sha2 = "0.10"
+st-i18n = { path = "../st-i18n" }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }

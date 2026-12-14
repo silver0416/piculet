@@ -1,0 +1,62 @@
+name: 錯誤回報 / Bug Report
+description: 回報程式異常或非預期行為 / Report a bug or unexpected behavior
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **隱私提醒 / Privacy Notice**
+        提交前請務必移除任何 OpenRouter API 金鑰、個人資料或含有機密內容的截圖，且不要直接貼上完整的 `settings.json`。
+        Please remove any OpenRouter API keys, personal data, or sensitive content from screenshots before submitting, and do not paste your full `settings.json`.
+
+  - type: input
+    id: piculet_version
+    attributes:
+      label: Piculet 版本 / Piculet Version
+      placeholder: "v0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: windows_version
+    attributes:
+      label: Windows 版本 / Windows Version
+      placeholder: "Windows 11 24H2 (x64)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 問題描述 / Description
+      description: 簡述發生的異常情況與預期行為。 / Briefly describe what happened and what you expected.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 重現步驟 / Steps to Reproduce
+      placeholder: |
+        1. 開啟設定視窗並切換至...
+        2. 按下快捷鍵...
+        3. 觀察到錯誤...
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 補充資訊 / Additional Context
+      description: 可附上錯誤訊息、設定摘要（不含金鑰）或已遮蔽隱私的截圖。 / Optional error messages, relevant settings (without API keys), or redacted screenshots.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: privacy_check
+    attributes:
+      label: 隱私確認 / Privacy Check
+      options:
+        - label: 我已確認內容與附圖不含 API 金鑰或敏感個人資料 / I confirm this report and its attachments contain no API keys or sensitive personal data
+          required: true

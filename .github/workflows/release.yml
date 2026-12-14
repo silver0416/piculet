@@ -1,0 +1,95 @@
+# 推送 v* 標籤時建置免安裝版，並建立草稿 Release；確認內容後在 GitHub 上手動發布。
+# 程式內更新只認 Piculet.exe 這個檔名，並以 GitHub 提供的 SHA-256 驗證，檔名不可更改。
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-pc-windows-msvc
+  CARGO_ABOUT_VERSION: "0.9.3"
+  CARGO_ABOUT_SHA256: "9e2942533ef1c592c4a70bdb384cae1550a3f5fc9ae40379b6662e3d2f16fe02"
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write # 建立草稿 Release
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target $env:TARGET
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default stable
+
+      - name: Check version and changelog
+        run: |
+          $metadata = cargo metadata --format-version 1 --no-deps --locked | ConvertFrom-Json
+          $version = ($metadata.packages | Where-Object name -eq 'piculet').version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match the package version $version"
+          }
+          $notes = @()
+          $inside = $false
+          foreach ($line in Get-Content CHANGELOG.md -Encoding utf8) {
+            if ($line -match '^## ') { $inside = $line.StartsWith("## [$version]"); continue }
+            if ($inside) { $notes += $line }
+          }
+          $notes = ($notes -join "`n").Trim()
+          if (-not $notes) { throw "CHANGELOG.md has no section for $version" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Set-Content notes.md $notes -Encoding utf8
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      - name: Build the portable executable
+        run: |
+          cargo build --locked --release --config .cargo/portable.toml --target $env:TARGET --bin piculet
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item "target/$env:TARGET/release/piculet.exe" dist/Piculet.exe
+
+      - name: Check that no Visual C++ runtime is required
+        run: |
+          $text = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes("$PWD/dist/Piculet.exe"))
+          if ($text -match '(?i)(VCRUNTIME|MSVCP|CONCRT)\d+\w*\.dll') { throw "Piculet.exe depends on $($Matches[0])" }
+
+      - name: Generate third-party licenses
+        run: |
+          $name = "cargo-about-$env:CARGO_ABOUT_VERSION-x86_64-pc-windows-msvc"
+          $archive = "$env:RUNNER_TEMP/$name.tar.gz"
+          Invoke-WebRequest "https://github.com/EmbarkStudios/cargo-about/releases/download/$env:CARGO_ABOUT_VERSION/$name.tar.gz" -OutFile $archive
+          if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $env:CARGO_ABOUT_SHA256) { throw "cargo-about checksum mismatch" }
+          tar -xzf $archive -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/$name/cargo-about.exe" generate --fail --locked about.hbs -o dist/THIRD-PARTY-LICENSES.html
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Write checksums
+        working-directory: dist
+        run: |
+          $lines = foreach ($file in 'Piculet.exe', 'THIRD-PARTY-LICENSES.html') {
+            "$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())  $file"
+          }
+          [IO.File]::WriteAllText("$PWD/SHA256SUMS.txt", ($lines -join "`n") + "`n")
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create $env:GITHUB_REF_NAME dist/Piculet.exe dist/SHA256SUMS.txt dist/THIRD-PARTY-LICENSES.html `
+            --draft --verify-tag --title "Piculet $env:GITHUB_REF_NAME" --notes-file notes.md

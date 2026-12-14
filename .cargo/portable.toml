@@ -1,0 +1,17 @@
+# 免安裝版的建置設定：cargo build --release --config .cargo/portable.toml --target x86_64-pc-windows-msvc
+#
+# 一般建置的執行檔需要 Visual C++ 可轉散發套件（VCRUNTIME140.dll、MSVCP140.dll）。這裡把兩者靜態連結進執行檔，
+# UCRT 維持動態連結（Windows 10 起內建，預先編譯的 ONNX Runtime 也是以動態 UCRT 編譯）。
+[target.x86_64-pc-windows-msvc]
+rustflags = [
+    "-C", "target-feature=+crt-static",
+    "-C", "link-arg=/NODEFAULTLIB:libucrt.lib",
+    "-C", "link-arg=/DEFAULTLIB:ucrt.lib",
+    "-C", "link-arg=/NODEFAULTLIB:msvcrt.lib",
+    "-C", "link-arg=/NODEFAULTLIB:msvcprt.lib",
+    "-C", "link-arg=/NODEFAULTLIB:vcruntime.lib",
+    # 改用 crates/st-paddle/build.rs 準備的那一份。
+    "-C", "link-arg=/NODEFAULTLIB:libcpmt.lib",
+    # 把 /MD 物件的匯入接到靜態定義時的提示（LNK4217、LNK4286）。
+    "-C", "link-arg=/IGNORE:4217,4286",
+]

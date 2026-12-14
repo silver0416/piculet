@@ -1,0 +1,9 @@
+[package]
+name = "st-overlay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Piculet 的覆蓋原文：把辨識出的文字分成區塊，並從截圖取樣底色、字色與字級"
+
+[dependencies]
+st-ocr = { path = "../st-ocr" }

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 安全性漏洞回報 / Security Vulnerability Report
+    url: https://github.com/silver0416/piculet/security/advisories/new
+    about: 請透過私密管道回報安全問題，勿於公開 Issue 揭露。 / Report security issues privately instead of opening a public issue.

@@ -1,0 +1,12 @@
+# 建置輸出
+/target/
+
+# 開發過程文件（多 agent 分工契約與工作報告）只留在本機
+/docs/
+
+# 編輯器與系統暫存
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store

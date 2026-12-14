@@ -1,0 +1,32 @@
+// 圖示與版本資訊；DPI manifest 由 gpui 的 windows-manifest 功能嵌入。版本號由 build.rs 帶入。
+#pragma code_page(65001)
+#include <winver.h>
+
+1 ICON "app.ico"
+
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBER
+PRODUCTVERSION VERSION_NUMBER
+FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName", "silver0416"
+            VALUE "FileDescription", "Piculet"
+            VALUE "FileVersion", VERSION_TEXT
+            VALUE "InternalName", "piculet"
+            VALUE "LegalCopyright", "Copyright 2026 silver0416. Apache License 2.0."
+            VALUE "OriginalFilename", "Piculet.exe"
+            VALUE "ProductName", "Piculet"
+            VALUE "ProductVersion", VERSION_TEXT
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

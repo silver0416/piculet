@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Piculet — Third-Party Licenses</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --surface: #f6f8fa;
+      --border: #d8dee4;
+      --text: #1f2328;
+      --text-muted: #59636e;
+      --accent: #0969da;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #11151b;
+        --surface: #181d25;
+        --border: #2b323d;
+        --text: #e9edf4;
+        --text-muted: #98a2b3;
+        --accent: #4fb8f5;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 40px 24px 72px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      line-height: 1.6;
+    }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    header {
+      padding-bottom: 24px;
+      margin-bottom: 32px;
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 28px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+    }
+    h2 {
+      margin: 40px 0 16px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+      font-size: 18px;
+      font-weight: 600;
+    }
+    h3 {
+      margin: 0 0 8px;
+      font-size: 15px;
+      font-weight: 600;
+    }
+    p {
+      margin: 0 0 12px;
+      color: var(--text-muted);
+    }
+    a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    a:hover {
+      text-decoration: underline;
+    }
+    .overview {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      list-style: none;
+      padding: 0;
+      margin: 16px 0 0;
+    }
+    .overview li a {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      color: var(--text);
+      font-size: 13px;
+    }
+    .overview li a:hover {
+      border-color: var(--accent);
+      text-decoration: none;
+    }
+    .count {
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+    }
+    .license-card {
+      margin-bottom: 20px;
+      padding: 18px 20px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+    }
+    .license-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .license-id {
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .crate-list {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px 12px;
+      list-style: none;
+      padding: 0;
+      margin: 0 0 14px;
+      font-size: 13px;
+    }
+    .crate-list li {
+      color: var(--text-muted);
+    }
+    .crate-list a {
+      color: var(--text);
+      font-weight: 500;
+    }
+    pre {
+      margin: 0;
+      padding: 14px 16px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+    .note-box {
+      padding: 14px 18px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text-muted);
+    }
+    .note-box strong {
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Piculet — Third-Party Licenses</h1>
+      <p>
+        Piculet is licensed under the <a href="https://github.com/silver0416/piculet/blob/main/LICENSE">Apache License 2.0</a>.
+        This document lists third-party Rust crates, statically linked native libraries, and bundled visual assets included in distributed builds.
+      </p>
+      <ul class="overview">
+        {{#each overview}}
+        <li>
+          <a href="#{{id}}">
+            <span>{{name}}</span>
+            <span class="count">({{count}})</span>
+          </a>
+        </li>
+        {{/each}}
+        <li>
+          <a href="#non-crate-components">
+            <span>Native Libraries &amp; Bundled Assets</span>
+          </a>
+        </li>
+      </ul>
+    </header>
+
+    <section>
+      <h2>Rust Crates</h2>
+      {{#each licenses}}
+      <article class="license-card"{{#if first_of_kind}} id="{{id}}"{{/if}}>
+        <div class="license-header">
+          <h3>{{name}}</h3>
+          <span class="license-id">{{id}}</span>
+        </div>
+        <ul class="crate-list">
+          {{#each used_by}}
+          <li>
+            {{#if crate.repository}}
+            <a href="{{crate.repository}}">{{crate.name}}</a> {{crate.version}}
+            {{else}}
+            <a href="https://crates.io/crates/{{crate.name}}/{{crate.version}}">{{crate.name}}</a> {{crate.version}}
+            {{/if}}
+          </li>
+          {{/each}}
+        </ul>
+        <pre>{{text}}</pre>
+      </article>
+      {{/each}}
+    </section>
+
+    <section id="non-crate-components">
+      <h2>Native Libraries &amp; Bundled Assets</h2>
+
+      <article class="license-card">
+        <div class="license-header">
+          <h3>Microsoft ONNX Runtime (v1.31.0)</h3>
+          <span class="license-id">MIT</span>
+        </div>
+        <p>
+          Statically linked into <code>Piculet.exe</code> via <code>ort-sys</code> (prebuilt binaries from <code>pyke:ort-rs/ms@1.31.0</code>).
+          Source repository: <a href="https://github.com/microsoft/onnxruntime/tree/v1.31.0">github.com/microsoft/onnxruntime (v1.31.0)</a>.
+          Third-party notices bundled inside ONNX Runtime:
+          <a href="https://github.com/microsoft/onnxruntime/blob/v1.31.0/ThirdPartyNotices.txt">ONNX Runtime v1.31.0 ThirdPartyNotices.txt</a>.
+        </p>
+        <pre>MIT License
+
+Copyright (c) Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+      </article>
+
+      <article class="license-card">
+        <div class="license-header">
+          <h3>Lucide Icons</h3>
+          <span class="license-id">ISC</span>
+        </div>
+        <p>
+          UI icons bundled in <code>assets/icons/</code>. Source: <a href="https://lucide.dev">lucide.dev</a>.
+        </p>
+        <pre>ISC License
+
+Copyright (c) 2026 Lucide Icons and Contributors
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.</pre>
+      </article>
+
+      <article class="license-card">
+        <div class="license-header">
+          <h3>Feather Icons (via Lucide)</h3>
+          <span class="license-id">MIT</span>
+        </div>
+        <p>
+          Select icons in <code>assets/icons/</code> derived from the <a href="https://feathericons.com">Feather</a> project via Lucide (full icon list in <code>assets/icons/LICENSE</code>).
+        </p>
+        <pre>The MIT License (MIT)
+
+Copyright (c) 2013-present Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+      </article>
+
+      <article class="license-card">
+        <div class="license-header">
+          <h3>LobeHub Icons (@lobehub/icons-static-svg v1.107.0)</h3>
+          <span class="license-id">MIT</span>
+        </div>
+        <p>
+          Monochrome provider icons bundled in <code>assets/providers/</code>.
+          Source: <a href="https://github.com/lobehub/lobe-icons">github.com/lobehub/lobe-icons</a>.
+          All depicted company names, product names, and brand logos are trademarks of their respective owners.
+        </p>
+        <pre>MIT License
+
+Copyright (c) 2023 LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+      </article>
+
+      <div class="note-box">
+        <strong>Optional Models Not Bundled with Piculet:</strong>
+        PaddleOCR <a href="https://huggingface.co/PaddlePaddle">PP-OCRv5 mobile</a> ONNX models
+        (<code>PP-OCRv5_mobile_det_onnx</code> and <code>PP-OCRv5_mobile_rec_onnx</code>, licensed under Apache License 2.0 by PaddlePaddle)
+        are not included in Piculet releases. They are downloaded directly from Hugging Face only when a user initiates the download in Settings.
+      </div>
+    </section>
+  </main>
+</body>
+</html>

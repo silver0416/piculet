@@ -1,0 +1,39 @@
+[package]
+name = "st-ocr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Piculet 的本機文字辨識：Windows 內建 OCR、PaddleOCR 調度、排版"
+
+[features]
+default = ["paddle"]
+# 關掉就不編 ONNX Runtime；Engine::Paddle 一律回傳 Unsupported。
+paddle = ["dep:st-paddle"]
+
+[dependencies]
+st-i18n = { path = "../st-i18n" }
+st-paddle = { path = "../st-paddle", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+image = { version = "0.25", default-features = false }
+windows-future = "0.2"
+windows = { version = "0.61", features = [
+    "Foundation",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Win32_System_Com",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

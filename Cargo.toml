@@ -1,0 +1,56 @@
+[workspace]
+members = [".", "crates/st-config", "crates/st-i18n", "crates/st-memory", "crates/st-ocr", "crates/st-openrouter", "crates/st-overlay", "crates/st-paddle", "crates/st-platform", "crates/st-translate", "crates/st-update", "crates/st-watch"]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+version = "0.1.0"
+license = "Apache-2.0"
+rust-version = "1.92"
+repository = "https://github.com/silver0416/piculet"
+
+[package]
+name = "piculet"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "常駐於系統匣的 Windows 螢幕擷取 AI 助理，透過 OpenRouter 模型翻譯、解答與摘要畫面內容"
+
+[[bin]]
+name = "piculet"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.2.2"
+gpui-component = "0.5.0"
+st-config = { path = "crates/st-config" }
+st-i18n = { path = "crates/st-i18n" }
+st-memory = { path = "crates/st-memory" }
+st-ocr = { path = "crates/st-ocr" }
+st-openrouter = { path = "crates/st-openrouter" }
+st-platform = { path = "crates/st-platform" }
+st-overlay = { path = "crates/st-overlay" }
+st-translate = { path = "crates/st-translate" }
+st-update = { path = "crates/st-update" }
+st-watch = { path = "crates/st-watch" }
+anyhow = "1"
+async-channel = "2"
+raw-window-handle = "0.6"
+log = "0.4"
+env_logger = { version = "0.11", default-features = false, features = ["auto-color", "humantime"] }
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.dev]
+# GPUI 在 debug 下很慢，依賴開最佳化、自己的程式保持可除錯。
+opt-level = 0
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

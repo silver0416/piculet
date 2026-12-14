@@ -1,0 +1,23 @@
+[package]
+name = "st-paddle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Piculet 的高準確度文字辨識：PP-OCRv5 mobile（ONNX）推論與模型下載"
+
+[dependencies]
+ort = { version = "2.0.0-rc.15", default-features = false, features = ["std", "download-binaries", "tls-rustls", "api-31"] }
+sha2 = "0.10"
+st-i18n = { path = "../st-i18n" }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Threading",
+] }

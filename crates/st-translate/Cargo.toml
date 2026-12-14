@@ -1,0 +1,11 @@
+[package]
+name = "st-translate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Piculet 的免金鑰文字翻譯：Google 與 Microsoft，失敗時自動改用下一個"
+
+[dependencies]
+serde_json = "1"
+st-i18n = { path = "../st-i18n" }
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }

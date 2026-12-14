@@ -1,0 +1,13 @@
+[package]
+name = "st-i18n"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Piculet 的介面語言：目前語言、系統語言偵測、tr! 巨集"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_System_Registry",
+] }
