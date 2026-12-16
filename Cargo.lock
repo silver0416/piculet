@@ -4286,7 +4286,7 @@ checksum = "5be167a7af36ee22fe3115051bc51f6e6c7054c9348e28deb4f49bd6f705a315"
 
 [[package]]
 name = "piculet"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-channel 2.5.0",
@@ -5631,7 +5631,7 @@ dependencies = [
 
 [[package]]
 name = "st-config"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5640,14 +5640,14 @@ dependencies = [
 
 [[package]]
 name = "st-i18n"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "st-memory"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -5656,7 +5656,7 @@ dependencies = [
 
 [[package]]
 name = "st-ocr"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "image",
  "st-i18n",
@@ -5668,7 +5668,7 @@ dependencies = [
 
 [[package]]
 name = "st-openrouter"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -5679,14 +5679,14 @@ dependencies = [
 
 [[package]]
 name = "st-overlay"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "st-ocr",
 ]
 
 [[package]]
 name = "st-paddle"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cc",
  "ort",
@@ -5698,7 +5698,7 @@ dependencies = [
 
 [[package]]
 name = "st-platform"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "async-channel 2.5.0",
  "image",
@@ -5708,7 +5708,7 @@ dependencies = [
 
 [[package]]
 name = "st-translate"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "st-i18n",
@@ -5717,7 +5717,7 @@ dependencies = [
 
 [[package]]
 name = "st-update"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde_json",
  "sha2 0.10.9",
@@ -5727,7 +5727,7 @@ dependencies = [
 
 [[package]]
 name = "st-watch"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "st-i18n",
  "st-ocr",
