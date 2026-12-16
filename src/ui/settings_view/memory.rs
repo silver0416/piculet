@@ -1,7 +1,8 @@
-//! 「翻譯記憶」頁：連續翻譯依應用程式累積的術語、角色與情境摘要。
+//! 「翻譯記憶」頁：連續翻譯依記憶專案累積的術語、角色與情境摘要。
 //!
-//! 先是開關與應用程式清單；點一個進去是它的明細，分成三頁：術語、角色、情境摘要。頁名換成執行檔名，左邊是返回，
-//! 右邊是清除（原地再問一次）。
+//! 先是開關與記憶專案清單（自動建立的以執行檔名為名；「新增專案」可以自己取名建立空的，給好幾個應用程式共用）。
+//! 每一列下面列出對照到它的應用程式。點一個進去是它的明細，分成三頁：術語、角色、情境摘要。頁名換成專案名稱，
+//! 左邊是返回，右邊是清除（原地再問一次）。
 //!
 //! 術語與角色是同一種表格（原文、譯文、備註）。鎖頭分辨是誰的：鎖上的是使用者新增或改過的，自動更新不會動它；
 //! 開著的是自動整理出來的。點鎖頭切換，點其他地方在原地展開編輯。
@@ -16,7 +17,7 @@
 use super::*;
 use crate::ui::live;
 use gpui_component::input::Position;
-use st_config::Translator;
+use st_config::{Translator, same_name};
 use st_memory::{
     Character, MAX_CHARACTERS, MAX_NOTE_CHARS, MAX_SUMMARY_CHARS, MAX_TERM_TEXT_CHARS, MAX_TERMS, Profile, ProfileInfo,
     Term, normalize_key,
@@ -33,13 +34,45 @@ const FIELD_LABEL_W: f32 = 112.0;
 /// 情境摘要停手多久才存。
 const SUMMARY_SAVE_AFTER: Duration = Duration::from_millis(600);
 
+/// 新增專案的欄位。
+#[derive(Debug, Default, PartialEq)]
+struct NewProjectForm {
+    open: bool,
+    /// 從快捷設定的「新增專案…」打開的：建立成功後這個應用程式（快捷設定裡「目前的應用程式」）改用新專案。
+    /// 設定頁自己的「新增專案」是 None。
+    bind: Option<String>,
+}
+
+impl NewProjectForm {
+    fn open(&mut self, bind: Option<String>) {
+        *self = Self { open: true, bind };
+    }
+
+    fn close(&mut self) {
+        *self = Self::default();
+    }
+
+    /// 建立成功：收起欄位，回傳要改用新專案的應用程式。
+    fn created(&mut self) -> Option<String> {
+        std::mem::take(self).bind
+    }
+}
+
 /// 這一頁的狀態。
 pub(super) struct MemoryUi {
     pub summary: Entity<InputState>,
     pub search: Entity<InputState>,
     /// 編輯中的原文、譯文、備註。
     pub fields: [Entity<InputState>; 3],
-    /// 有記憶的應用程式。要讀磁碟，所以只在打開這一頁、回到清單、開始或停止連續翻譯時更新。
+    /// 新增記憶專案的名稱。
+    pub new_name: Entity<InputState>,
+    /// 新增專案的欄位。
+    form: NewProjectForm,
+    /// 名稱不能用的原因（按過「建立」才有），和當時的名稱：名稱改了就收起來。
+    create_error: Option<(String, String)>,
+    /// 剛建立的專案：從 0 長出來。
+    added: Option<String>,
+    /// 所有記憶專案。要讀磁碟，所以只在打開這一頁、回到清單、開始或停止連續翻譯時更新。
     list: Vec<ProfileInfo>,
     /// 連續翻譯正在用的是哪一個（上一次看到的）。
     live: Option<String>,
@@ -57,11 +90,16 @@ pub(super) struct MemoryUi {
 impl MemoryUi {
     pub(super) fn new(window: &mut Window, cx: &mut Context<SettingsView>) -> Self {
         let mut input = || cx.new(|cx| InputState::new(window, cx));
-        let (search, fields) = (input(), [input(), input(), input()]);
+        let (search, fields, new_name) = (input(), [input(), input(), input()], input());
         Self {
             summary: cx.new(|cx| InputState::new(window, cx).multi_line(true)),
             search,
             fields,
+            new_name,
+            form: NewProjectForm::default(),
+            create_error: None,
+            added: None,
+
             list: Vec::new(),
             live: None,
             detail: None,
@@ -75,15 +113,15 @@ impl MemoryUi {
 
     /// 全部的輸入框。
     pub(super) fn inputs(&self) -> impl Iterator<Item = &Entity<InputState>> {
-        [&self.summary, &self.search].into_iter().chain(&self.fields)
+        [&self.summary, &self.search, &self.new_name].into_iter().chain(&self.fields)
     }
 
     fn unsaved(&self, app: &str) -> Option<&Unsaved> {
-        self.unsaved.iter().find(|u| u.profile.app.eq_ignore_ascii_case(app))
+        self.unsaved.iter().find(|u| same_name(&u.profile.app, app))
     }
 
     fn forget_unsaved(&mut self, app: &str) {
-        self.unsaved.retain(|u| !u.profile.app.eq_ignore_ascii_case(app));
+        self.unsaved.retain(|u| !same_name(&u.profile.app, app));
     }
 }
 
@@ -480,10 +518,16 @@ impl SettingsView {
         }
     }
 
+    /// 正在看某個記憶專案的明細。
+    pub(super) fn memory_detail_open(&self) -> bool {
+        self.memory.detail.is_some()
+    }
+
     /// 打開這一頁（或在這一頁又點了一次導覽）：回到清單。
     pub(super) fn enter_memory(&mut self, cx: &mut Context<Self>) {
         self.leave_memory(cx);
-        self.memory.live = live::memory_app(self.state.read(cx)).map(str::to_string);
+        self.memory.added = None;
+        self.memory.live = live::memory_project(self.state.read(cx)).map(str::to_string);
         self.reload_memory_list(cx);
     }
 
@@ -533,7 +577,7 @@ impl SettingsView {
         if self.page != Page::Memory {
             return;
         }
-        let live = live::memory_app(self.state.read(cx)).map(str::to_string);
+        let live = live::memory_project(self.state.read(cx)).map(str::to_string);
         if self.memory.live != live {
             self.memory.live = live.clone();
             self.reload_memory_list(cx);
@@ -769,7 +813,95 @@ impl SettingsView {
         if self.memory.detail.is_some() { self.render_detail(window, cx) } else { self.render_apps(window, cx) }
     }
 
-    /// 開關與應用程式清單。
+    // ───────────────────────── 新增專案 ─────────────────────────
+
+    /// 打開新增專案的欄位，游標放進名稱。`bind`：快捷設定的「新增專案…」裡「目前的應用程式」，
+    /// 建立成功後它改用新專案；設定頁自己的「新增專案」是 None。
+    pub(super) fn start_new_project(&mut self, bind: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.page != Page::Memory || self.memory.detail.is_some() {
+            self.picker = None;
+            self.set_page(Page::Memory, cx);
+            self.enter_memory(cx);
+        }
+        self.memory.form.open(bind);
+        self.memory.create_error = None;
+        self.sync_input(&self.memory.new_name, String::new(), true, window, cx);
+        self.memory.new_name.update(cx, |i, cx| i.focus(window, cx));
+        cx.notify();
+    }
+
+    fn cancel_new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.memory.form.close();
+        self.memory.create_error = None;
+        window.focus(&self.focus);
+        cx.notify();
+    }
+
+    /// 「建立」：存成空的專案，出現在清單裡。名稱不能用時欄位下面說明原因。
+    /// 從快捷設定的「新增專案…」進來的，那個應用程式接著改用新專案（使用者就是為了它才新增的）。
+    pub(super) fn create_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.memory.form.open {
+            return;
+        }
+        let name = self.memory.new_name.read(cx).value().to_string();
+        match self.state.update(cx, |s, cx| s.create_memory_project(&name, cx)) {
+            Ok(key) => {
+                if let Some(app) = self.memory.form.created() {
+                    self.state.update(cx, |s, cx| s.switch_memory_project(&app, Some(&key), cx));
+                }
+                self.memory.create_error = None;
+                self.memory.added = Some(key);
+                self.reload_memory_list(cx);
+                window.focus(&self.focus);
+            }
+            Err(e) => self.memory.create_error = Some((name, e.message())),
+        }
+        cx.notify();
+    }
+
+    /// 名稱改了：上一次的錯誤說明收起來。
+    pub(super) fn edit_new_name(&mut self, cx: &mut Context<Self>) {
+        let name = self.memory.new_name.read(cx).value();
+        if self.memory.create_error.as_ref().is_some_and(|(tried, _)| tried.as_str() != name.as_ref()) {
+            self.memory.create_error = None;
+            cx.notify();
+        }
+    }
+
+    /// 清單標題列與新增專案的欄位。
+    fn render_project_heading(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let creating = self.memory.form.open;
+        let add = Btn::new("new-project")
+            .small()
+            .icon(Icon::Plus)
+            .label(words::new_project())
+            .disabled(creating)
+            .on_click(cx.listener(|this, _, window, cx| this.start_new_project(None, window, cx)));
+        let form = Reveal::new("new-project-form", creating).show(window, cx, |window, cx| {
+            let field = text_field("new-project-name", &self.memory.new_name, window, cx).flex_1().min_w_0();
+            let create = Btn::new("create-project")
+                .primary()
+                .label(tr!(zh_tw: "建立", zh_cn: "创建", ja: "作成", en: "Create"))
+                .on_click(cx.listener(|this, _, window, cx| this.create_project(window, cx)));
+            let cancel = Btn::new("cancel-project")
+                .label(words::cancel())
+                .on_click(cx.listener(|this, _, window, cx| this.cancel_new_project(window, cx)));
+            let message = self.memory.create_error.as_ref().map(|(_, message)| message.clone());
+            let error = reveal_error("new-project-error", message, window, cx)
+                .map(|d| d.pt(px(SPACE_2)).pl(px(SPACE_4)));
+            div()
+                .flex()
+                .flex_col()
+                .pb(px(SPACE_3))
+                .child(div().flex().items_center().gap(px(SPACE_2)).child(field).child(create).child(cancel))
+                .children(error)
+                .into_any_element()
+        });
+        let title = group_title(words::memory_projects()).child(add);
+        group(title, false).children(form)
+    }
+
+    /// 開關與記憶專案清單。
     fn render_apps(&self, window: &mut Window, cx: &mut Context<Self>) -> PageView {
         let settings = &self.state.read(cx).settings;
         let switch = match memory_unused(settings) {
@@ -782,21 +914,29 @@ impl SettingsView {
                 .into_any_element(),
         };
         let at = now();
-        let apps: Vec<_> = self.memory.list.iter().map(|info| self.render_app(info, at, window, cx)).collect();
+        let added = self.memory.added.clone();
+        let apps: Vec<_> = self
+            .memory
+            .list
+            .iter()
+            .map(|info| {
+                let key = ElementId::Name(format!("memory-row-{}", info.app).into());
+                let fresh = added.as_deref().is_some_and(|a| same_name(a, &info.app));
+                Reveal::new(key, true).appear(fresh).show(window, cx, |window, cx| {
+                    self.render_app(info, at, window, cx).into_any_element()
+                })
+            })
+            .collect();
         let empty = apps.is_empty().then(|| {
             empty_text(tr!(zh_tw: "尚無翻譯記憶", zh_cn: "尚无翻译记忆", ja: "翻訳メモリはありません", en: "No memory yet"))
         });
-        let title = group_title(tr!(zh_tw: "應用程式", zh_cn: "应用程序", ja: "アプリ", en: "Apps"));
         PageView::new(
             div()
                 .flex()
                 .flex_col()
-                .child(row(
-                    tr!(zh_tw: "自動記憶", zh_cn: "自动记忆", ja: "自動記憶", en: "Automatic memory"),
-                    switch,
-                ))
-                .child(group(title, false).children(empty).child(
-                    div().flex().flex_col().gap(px(SPACE_2)).children(apps),
+                .child(row(words::auto_memory(), switch))
+                .child(self.render_project_heading(window, cx).children(empty).child(
+                    div().flex().flex_col().gap(px(SPACE_2)).children(apps.into_iter().flatten()),
                 )),
         )
     }
@@ -821,6 +961,7 @@ impl SettingsView {
         let unsaved = self.memory.unsaved(&info.app).is_some();
         let app = info.app.clone();
         let counts = format!("{} {} · {} {}", terms_label(), info.terms, characters_label(), info.characters);
+        let bound = bound_apps_label(&self.state.read(cx).settings, &info.app);
         touch
             .button(item, cx.listener(move |this, _, window, cx| this.open_memory_detail(&app, window, cx)))
             .child(
@@ -845,6 +986,7 @@ impl SettingsView {
                             .children(self.live_memory_badge(&info.app, cx))
                             .children(unsaved.then(|| badge(unsaved_label(), BadgeKind::Default))),
                     )
+                    .children(bound.map(one_line))
                     .children((!info.title.is_empty()).then(|| one_line(info.title.clone()))),
             )
             .child(
@@ -864,7 +1006,7 @@ impl SettingsView {
     /// 連續翻譯正在用 `app` 的記憶。
     fn live_memory_badge(&self, app: &str, cx: &App) -> Option<Div> {
         let state = self.state.read(cx);
-        live::memory_app(state).filter(|live| live.eq_ignore_ascii_case(app))?;
+        live::memory_project(state).filter(|live| live.eq_ignore_ascii_case(app))?;
         let paused = state.watching().is_some_and(|w| w.paused.is_some());
         Some(live_badge(live::state_label(paused), paused))
     }
@@ -1253,12 +1395,25 @@ impl SettingsView {
 
     /// 預覽／自查用：打開 `app` 的記憶，再停在 `step` 指定的樣子：`terms`、`characters`、`summary`、`confirm`（問要不要
     /// 清除）、`add`、`edit[:第幾列]`、`invalid`（重複的原文、沒填譯文）、`search:文字`、`summary-locked`、
-    /// `unsaved`（鎖定第 1 列時寫不進磁碟）、`unsaved-summary`、`unsaved-list`。正式流程不要呼叫。
+    /// `unsaved`（鎖定第 1 列時寫不進磁碟）、`unsaved-summary`、`unsaved-list`、`new-project[:名稱]`（新增專案的欄位；
+    /// 有名稱就填入並按「建立」）、`quick-project[:名稱]`（同上，但像從快捷設定的「新增專案…」進來：`app` 改用新專案）。
+    /// 正式流程不要呼叫。
     #[doc(hidden)]
     #[allow(dead_code)]
     pub fn preview_memory(&mut self, app: &str, step: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.set_page(Page::Memory, cx);
         let (step, text) = step.split_once(':').unwrap_or((step, ""));
+        // 新增專案：打開欄位；有名稱就填進去按「建立」。
+        if step == "new-project" || step == "quick-project" {
+            self.entered = None;
+            let bind = (step == "quick-project").then(|| app.to_string());
+            self.start_new_project(bind, window, cx);
+            if !text.is_empty() {
+                self.sync_input(&self.memory.new_name, text.to_string(), true, window, cx);
+                self.create_project(window, cx);
+            }
+            return;
+        }
         self.open_memory_detail(app, window, cx);
         self.entered = None;
         let row = |this: &Self, nth: usize| {
@@ -1309,9 +1464,25 @@ impl SettingsView {
     }
 }
 
-/// 正在連續翻譯的應用程式。狀態層這時有它的一份在記憶體裡（和現在用的是不是翻譯服務無關）。
+/// 對照到這個專案的應用程式（記憶專案清單每一列的第二行）；沒有就是 None。
+fn bound_apps_label(settings: &Settings, project: &str) -> Option<String> {
+    let apps: Vec<&str> =
+        settings.apps_using_project(project).map(|app| if app.is_empty() { words::no_app() } else { app }).collect();
+    if apps.is_empty() {
+        return None;
+    }
+    let list = apps.join(tr!(zh_tw: "、", zh_cn: "、", ja: "、", en: ", "));
+    Some(tr!(
+        zh_tw: format!("應用程式：{list}"),
+        zh_cn: format!("应用程序：{list}"),
+        ja: format!("アプリ：{list}"),
+        en: format!("Apps: {list}"),
+    ))
+}
+
+/// 正在連續翻譯用的記憶專案。狀態層這時有它的一份在記憶體裡（和現在用的是不是翻譯服務無關）。
 fn watched_app(state: &AppState) -> Option<&str> {
-    state.watching().and_then(|w| w.app.as_deref())
+    state.watching().and_then(|w| w.project.as_deref())
 }
 
 /// 使用者改過的情境摘要：鎖上，自動更新不會換掉。
@@ -1391,7 +1562,7 @@ fn lock_button(
 
 /// 自動記憶目前不會有作用時，回傳原因（翻譯服務的名稱）：記憶只給連續翻譯的 AI 模型用。
 /// 有連續翻譯的快捷鍵時看它們用的模型，一個都沒有時看一般設定的（新增的會跟著它）。
-pub(super) fn memory_unused(s: &Settings) -> Option<&'static str> {
+pub(in crate::ui) fn memory_unused(s: &Settings) -> Option<&'static str> {
     let translator = |model: &str| Translator::from_model(model).map(Translator::name);
     let mut watching = s.shortcuts.iter().filter(|c| c.watches()).peekable();
     if watching.peek().is_none() {
@@ -1404,7 +1575,7 @@ pub(super) fn memory_unused(s: &Settings) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     // 不用 `use super::*`：會把 gpui 的 `test` 巨集帶進來蓋掉標準的 `#[test]`。
-    use super::{Detail, Tab, Values, memory_unused, save_error, set_summary, tidy, time_ago};
+    use super::{Detail, NewProjectForm, Tab, Values, memory_unused, save_error, set_summary, tidy, time_ago};
     use st_config::{Settings, Shortcut, ShortcutCapture};
     use st_i18n::Lang;
     use st_memory::{MAX_CHARACTERS, MAX_SUMMARY_CHARS, MAX_TERMS, Profile, Term};
@@ -1536,5 +1707,27 @@ mod tests {
         assert_eq!(ago(Lang::En, 60 * 60 * 49), "2 days ago");
         assert_eq!(time_ago(0, 100), None);
         assert_eq!(tidy("  a\n b\t\tc "), "a b c");
+    }
+
+    #[test]
+    fn only_a_project_added_from_quick_settings_switches_the_app() {
+        let mut form = NewProjectForm::default();
+        // 設定頁自己的「新增專案」：建立後不改用。
+        form.open(None);
+        assert!(form.open);
+        assert_eq!(form.created(), None);
+        assert!(!form.open);
+        // 快捷設定的「新增專案…」：建立後目前的應用程式改用新專案，只改這一次。
+        form.open(Some("Lighthouse.exe".into()));
+        assert_eq!(form.created().as_deref(), Some("Lighthouse.exe"));
+        assert_eq!(form.created(), None);
+        // 從快捷設定打開又取消，之後在設定頁自己按：不改用。
+        form.open(Some("Lighthouse.exe".into()));
+        form.close();
+        form.open(None);
+        assert_eq!(form.created(), None);
+        // 認不出來的應用程式（空字串）一樣照它改。
+        form.open(Some(String::new()));
+        assert_eq!(form.created().as_deref(), Some(""));
     }
 }

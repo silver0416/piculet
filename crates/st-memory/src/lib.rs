@@ -1,4 +1,4 @@
-//! 翻譯記憶：每個應用程式一份的術語、角色與情境摘要。純資料與計算，不連網；模型請求由呼叫端送。
+//! 翻譯記憶：每個記憶專案一份的術語、角色與情境摘要。自動建立的專案以執行檔名為鍵，手動建立的以使用者取的名稱為鍵。純資料與計算，不連網；模型請求由呼叫端送。
 
 mod extract;
 mod model;
@@ -10,8 +10,8 @@ pub use extract::{
     Changes, ExtractionError, ExtractionRequest, Line, apply_extraction, extraction_request,
 };
 pub use model::{
-    Character, MAX_CHARACTERS, MAX_NOTE_CHARS, MAX_SUMMARY_CHARS, MAX_TERM_TEXT_CHARS, MAX_TERMS,
-    Profile, Term,
+    Character, MAX_CHARACTERS, MAX_NOTE_CHARS, MAX_PROJECT_NAME_CHARS, MAX_SUMMARY_CHARS,
+    MAX_TERM_TEXT_CHARS, MAX_TERMS, Profile, ProjectNameError, Term, project_name,
 };
 pub use recall::{
     MAX_RECALL_CHARACTERS, MAX_RECALL_TERM_CHARS, MAX_RECALL_TERMS, recall, recall_terms,
@@ -49,6 +49,39 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn project_names_are_tidied_and_limited() {
+        assert_eq!(project_name("  日文\n 遊戲\t "), Ok("日文 遊戲".to_string()));
+        assert_eq!(project_name(" \u{7}Emu\u{0}lator "), Ok("Emulator".to_string()));
+        assert_eq!(project_name("   "), Err(ProjectNameError::Empty));
+        assert_eq!(project_name("\u{1}\u{2}"), Err(ProjectNameError::Empty));
+        let longest = "長".repeat(MAX_PROJECT_NAME_CHARS);
+        assert_eq!(project_name(&format!(" {longest} ")), Ok(longest.clone()));
+        assert_eq!(project_name(&format!("{longest}字")), Err(ProjectNameError::TooLong));
+        // 整理後的名稱就是存檔用的鍵：存了再讀回來一樣。
+        let name = project_name(" 模擬器　共用 ").unwrap();
+        assert_eq!(Profile::new(name.clone()).app, name);
+    }
+
+    #[test]
+    fn a_named_project_saves_lists_and_deletes_like_an_app() {
+        let dir = TempDir::new();
+        let store = Store::open(&dir.0).unwrap();
+        for key in ["日文遊戲", "模擬器 共用", "Game.exe"] {
+            let mut profile = Profile::new(key);
+            profile.updated_at = 5;
+            store.save(&profile).unwrap();
+        }
+        let mut listed: Vec<String> = store.list().unwrap().into_iter().map(|i| i.app).collect();
+        listed.sort();
+        assert_eq!(listed, ["Game.exe", "日文遊戲", "模擬器 共用"]);
+        assert_eq!(store.load("日文遊戲").app, "日文遊戲");
+        store.delete("日文遊戲").unwrap();
+        assert_eq!(store.list().unwrap().len(), 2);
+        // 不存在的專案載入時是空的。
+        assert!(store.load("日文遊戲").terms.is_empty());
     }
 
     #[test]

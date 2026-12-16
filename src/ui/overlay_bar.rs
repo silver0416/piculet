@@ -5,6 +5,8 @@
 //! - 完成：顯示原文／顯示譯文、複製、以視窗開啟、關閉。有幾塊沒譯到時，前面多出「N 處未翻譯」與重試。
 //! - 失敗或取消：原因、N 處未翻譯、重試（原因是 API 金鑰時換成設定）、以視窗開啟（看完整的原因）、關閉。
 //!   譯好的那幾塊留在畫面上。
+//! - 連續翻譯的即時蓋字：平常不出現，有一句失敗才出現（沒有重試：下一句會自己送出），下一句成功就收起來。
+//!   關閉＝停止連續翻譯，和關掉字幕一樣。
 //!
 //! 視窗的大小固定（[`OVERLAY_BAR_WIDTH`] × [`OVERLAY_BAR_HEIGHT`]），膠囊靠右下，內容變了往左長，右邊的按鈕不會移動。
 //! 膠囊以外是透明的，用 [`OverlayBarEvent::HitRegion`] 讓點擊穿透；滑過時整個視窗都算，按鈕提示（出現在膠囊上方）
@@ -70,6 +72,8 @@ struct Status {
     showing_original: bool,
     /// 完成，而且有譯文可以複製、切換。
     translated: bool,
+    /// 連續翻譯自動送出的一句。
+    live: bool,
 }
 
 impl Status {
@@ -94,6 +98,7 @@ impl Status {
             key_problem: matches!(&session.phase, Phase::Failed(reason) if words::mentions_api_key(reason)),
             showing_original: overlay.is_some_and(|o| o.showing_original),
             translated: session.phase == Phase::Done && done > 0,
+            live: session.continuous,
         }
     }
 }
@@ -202,7 +207,9 @@ impl Render for OverlayBar {
             let state = state.clone();
             move |_: &ClickEvent, _: &mut Window, cx: &mut App| state.update(cx, f)
         };
-        let retry = (status.failed || status.missing > 0).then(|| {
+        // 即時蓋字不重試：下一句會自己送出。金鑰的問題照樣能去設定。
+        let fixable = !status.live || status.key_problem;
+        let retry = ((status.failed || status.missing > 0) && fixable).then(|| {
             if status.key_problem {
                 Btn::new("overlay-settings")
                     .small()

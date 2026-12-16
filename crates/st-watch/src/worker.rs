@@ -1,8 +1,13 @@
 use crate::change::ChangeDetector;
-use crate::detection::{Detector, Features, TextChange};
+use crate::detection::{Detector, Features, ReadCause, ReadStamp, TextChange};
+use crate::stability::{History, InkSignature, MotionGrid};
+use crate::track::{
+    self,
+    find::{Finder, MIN_READ_INTERVAL},
+};
 use crate::{PauseReason, Thresholds, Utterance, WatchError, WatchEvent, WatchOptions, WatchStats};
 use st_ocr::{BgraImage, Engine, OcrError, OcrOutput};
-use st_platform::{RegionFrame, ScreenRect, open_region_source};
+use st_platform::{PlatformError, RegionFrame, RegionSource, ScreenRect, open_region_source};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
@@ -13,6 +18,9 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(1);
 const CALLBACK_IDLE: u8 = 0;
 const CALLBACK_ACTIVE: u8 = 1;
 const CALLBACK_STOPPED: u8 = 2;
+
+#[cfg(all(test, windows))]
+mod replay;
 
 #[derive(Default)]
 struct Control {
@@ -168,6 +176,7 @@ fn validate(thresholds: Thresholds) -> Result<(), WatchError> {
         thresholds.max_wait,
         thresholds.empty_confirmation,
         thresholds.fallback_interval,
+        thresholds.motion_interval,
     ];
     if intervals
         .into_iter()
@@ -176,6 +185,7 @@ fn validate(thresholds: Thresholds) -> Result<(), WatchError> {
         || thresholds.settle > thresholds.max_wait
         || thresholds.edge_contrast == 0
         || !(1..=16).contains(&thresholds.changed_samples_per_tile)
+        || thresholds.min_line_confidence_percent > 100
     {
         Err(WatchError::InvalidThresholds)
     } else {
@@ -204,21 +214,72 @@ fn spawn(run: impl FnOnce(Arc<Control>) + Send + 'static) -> Result<WatchHandle,
 }
 
 struct Pending {
-    frame: RegionFrame,
+    frame: Arc<BgraImage>,
+    rect: ScreenRect,
+    captured_at: Instant,
     at: Duration,
-    luma: Vec<u8>,
+    luma: Vec<Option<u8>>,
 }
 
 struct InFlight {
-    version: u64,
+    stamp: ReadStamp,
     at: Duration,
     rect: ScreenRect,
     captured_at: Instant,
+    original_frame: Arc<BgraImage>,
+    motion: MotionGrid,
+}
+
+trait Runtime {
+    fn now(&self) -> Instant;
+    fn capture(
+        &mut self,
+        deadline: Instant,
+        cancel: &AtomicBool,
+    ) -> Result<Option<RegionFrame>, PlatformError>;
+    fn poll(&mut self) -> Result<Result<OcrOutput, OcrError>, mpsc::TryRecvError>;
+    fn submit(&mut self, image: BgraImage) -> Result<(), OcrError>;
+    fn wait_until(&mut self, deadline: Instant);
+}
+
+struct Live {
+    source: RegionSource,
+    jobs: mpsc::SyncSender<BgraImage>,
+    results: Receiver<Result<OcrOutput, OcrError>>,
+    ocr: Thread,
+}
+
+impl Runtime for Live {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn capture(
+        &mut self,
+        deadline: Instant,
+        cancel: &AtomicBool,
+    ) -> Result<Option<RegionFrame>, PlatformError> {
+        self.source.next(deadline, cancel)
+    }
+
+    fn poll(&mut self) -> Result<Result<OcrOutput, OcrError>, mpsc::TryRecvError> {
+        self.results.try_recv()
+    }
+
+    fn submit(&mut self, image: BgraImage) -> Result<(), OcrError> {
+        self.jobs.send(image).map_err(|_| ocr_worker_stopped())?;
+        self.ocr.unpark();
+        Ok(())
+    }
+
+    fn wait_until(&mut self, deadline: Instant) {
+        thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+    }
 }
 
 fn monitor(options: WatchOptions, control: Arc<Control>, mut sink: impl FnMut(WatchEvent)) {
     let mut emit = |event| control.emit(&mut sink, event);
-    let mut source = match open_region_source(options.rect) {
+    let source = match open_region_source(options.rect) {
         Ok(source) => source,
         Err(error) => {
             emit(WatchEvent::Failed(WatchError::Capture(error)));
@@ -245,77 +306,136 @@ fn monitor(options: WatchOptions, control: Arc<Control>, mut sink: impl FnMut(Wa
             return;
         }
     };
-    let thresholds = options.thresholds;
-    let origin = Instant::now();
+    let mut runtime = Live {
+        source,
+        jobs,
+        results: receive_results,
+        ocr: ocr_worker.thread().clone(),
+    };
+    run(
+        &mut runtime,
+        options.thresholds,
+        options.find_subtitles,
+        &control,
+        |_, event| emit(event),
+    );
+    drop(runtime);
+    ocr_worker.thread().unpark();
+    let _ = ocr_worker.join();
+}
+
+fn run(
+    runtime: &mut impl Runtime,
+    thresholds: Thresholds,
+    find_subtitles: bool,
+    control: &Control,
+    mut emit: impl FnMut(Instant, WatchEvent),
+) {
+    let origin = runtime.now();
     let mut deadline = origin;
-    let mut last_sample_started = origin;
     let mut detector = Detector::new(thresholds);
+    let mut finder = find_subtitles.then(Finder::default);
+    if find_subtitles {
+        detector.use_whole_region();
+    }
+    let mut last_find_read = None;
+    let mut history = History::new();
+    let mut signature = InkSignature::default();
     let mut last_rect = None;
     let mut paused = None;
     let mut latest = None;
     let mut in_flight = None::<InFlight>;
 
     while !control.cancel.load(Ordering::Acquire) {
-        let now = Instant::now();
+        let now = runtime.now();
         if now >= deadline {
-            last_sample_started = now;
-            match source.next(now, &control.cancel) {
+            match runtime.capture(now, &control.cancel) {
                 Ok(Some(frame)) => {
                     control.frames.fetch_add(1, Ordering::Relaxed);
                     if paused.take().is_some() {
-                        emit(WatchEvent::Resumed);
+                        emit(runtime.now(), WatchEvent::Resumed);
                     }
                     if last_rect
                         .replace(frame.rect)
                         .is_some_and(|rect| rect != frame.rect)
                     {
                         detector.reset_visual();
+                        history.clear();
+                        signature = InkSignature::default();
+                        if let Some(finder) = &mut finder {
+                            *finder = Finder::default();
+                        }
                     }
                     let at = frame.captured_at.saturating_duration_since(origin);
-                    let features =
-                        Features::from_bgra(frame.width, frame.height, &frame.bgra, thresholds);
-                    let luma = detector.observe(at, features);
-                    let interval = if in_flight.is_some() {
-                        thresholds.active_interval
-                    } else {
-                        detector.interval()
-                    };
-                    deadline = last_sample_started + interval;
-                    latest = Some(Pending { frame, at, luma });
+                    let original = Arc::new(BgraImage {
+                        width: frame.width,
+                        height: frame.height,
+                        data: frame.bgra,
+                    });
+                    let interval =
+                        History::interval(&original, thresholds.active_interval, thresholds.settle);
+                    history.push(at, Arc::clone(&original), thresholds.settle);
+                    deadline = now + interval;
+                    latest = history.ready(thresholds.settle, interval).then(|| {
+                        let features = Features::stable(
+                            frame.width,
+                            frame.height,
+                            &history.view(),
+                            thresholds,
+                        );
+                        Pending {
+                            frame: original,
+                            rect: frame.rect,
+                            captured_at: frame.captured_at,
+                            at,
+                            luma: detector.observe(at, features),
+                        }
+                    });
                 }
                 Ok(None) => break,
                 Err(error) => {
                     let reason = PauseReason::from(error);
                     if paused.as_ref() != Some(&reason) {
                         detector.reset_visual();
-                        emit(WatchEvent::Paused(reason.clone()));
+                        history.clear();
+                        signature = InkSignature::default();
+                        emit(runtime.now(), WatchEvent::Paused(reason.clone()));
                         paused = Some(reason);
                     }
                     latest = None;
-                    deadline = Instant::now() + thresholds.idle_interval;
+                    deadline = runtime.now() + thresholds.idle_interval;
                 }
             }
         }
 
-        match receive_results.try_recv() {
+        match runtime.poll() {
             Ok(result) => {
                 let flight = in_flight.take().expect("OCR result has an in-flight frame");
                 match result {
-                    Ok(output) if detector.accepts(flight.version) => {
-                        if let Some(event) = event_for(&mut detector, flight, output) {
-                            emit(event);
+                    Ok(output) if detector.accepts(flight.stamp) => {
+                        if let Some(event) = event_for(
+                            &mut detector,
+                            &mut signature,
+                            finder.as_mut(),
+                            thresholds,
+                            flight,
+                            output,
+                        ) {
+                            emit(runtime.now(), event);
                         }
-                        deadline = deadline.min(last_sample_started + detector.interval());
                     }
                     Ok(_) | Err(OcrError::Cancelled) => {}
                     Err(error) => {
-                        emit(WatchEvent::Failed(WatchError::Ocr(error)));
+                        emit(runtime.now(), WatchEvent::Failed(WatchError::Ocr(error)));
                         break;
                     }
                 }
             }
             Err(mpsc::TryRecvError::Disconnected) => {
-                emit(WatchEvent::Failed(WatchError::Ocr(ocr_worker_stopped())));
+                emit(
+                    runtime.now(),
+                    WatchEvent::Failed(WatchError::Ocr(ocr_worker_stopped())),
+                );
                 break;
             }
             Err(mpsc::TryRecvError::Empty) => {}
@@ -325,35 +445,42 @@ fn monitor(options: WatchOptions, control: Arc<Control>, mut sink: impl FnMut(Wa
             break;
         }
         if in_flight.is_none()
-            && latest
-                .as_ref()
-                .is_some_and(|frame| detector.ready(frame.at, &frame.luma))
+            && last_find_read.is_none_or(|last| runtime.now() - last >= MIN_READ_INTERVAL)
+            && let Some(cause) = latest.as_ref().and_then(|frame| {
+                detector.ready(frame.at, &frame.luma).filter(|&cause| {
+                    find_subtitles
+                        || detector.can_reread_visible_ink(frame.at, cause)
+                        || !signature.appears_in(&frame.frame)
+                })
+            })
         {
-            let Pending { frame, at, luma } = latest.take().expect("ready frame");
-            let image = BgraImage {
-                width: frame.width,
-                height: frame.height,
-                data: frame.bgra,
-            };
-            if jobs.send(image).is_err() {
-                emit(WatchEvent::Failed(WatchError::Ocr(ocr_worker_stopped())));
+            let Pending {
+                frame,
+                rect,
+                captured_at,
+                at,
+                luma,
+            } = latest.take().expect("ready frame");
+            let (image, motion) = history.composite();
+            if find_subtitles {
+                last_find_read = Some(runtime.now());
+            }
+            if let Err(error) = runtime.submit(image) {
+                emit(runtime.now(), WatchEvent::Failed(WatchError::Ocr(error)));
                 break;
             }
-            ocr_worker.thread().unpark();
             control.ocr_attempts.fetch_add(1, Ordering::Relaxed);
             in_flight = Some(InFlight {
-                version: detector.submitted(at, luma),
+                stamp: detector.submitted(at, luma, cause),
                 at,
-                rect: frame.rect,
-                captured_at: frame.captured_at,
+                rect,
+                captured_at,
+                original_frame: frame,
+                motion,
             });
-            deadline = deadline.min(last_sample_started + thresholds.active_interval);
         }
-        thread::park_timeout(deadline.saturating_duration_since(Instant::now()));
+        runtime.wait_until(deadline);
     }
-    drop(jobs);
-    ocr_worker.thread().unpark();
-    let _ = ocr_worker.join();
 }
 
 fn recognize(
@@ -380,20 +507,56 @@ fn recognize(
     }
 }
 
-fn event_for(detector: &mut Detector, frame: InFlight, result: OcrOutput) -> Option<WatchEvent> {
-    Some(
-        match detector.recognized(frame.at, &result.text, &result.lines)? {
-            TextChange::Utterance { seq, revision } => WatchEvent::Utterance(Utterance {
+fn event_for(
+    detector: &mut Detector,
+    signature: &mut InkSignature,
+    mut finder: Option<&mut Finder>,
+    thresholds: Thresholds,
+    frame: InFlight,
+    mut result: OcrOutput,
+) -> Option<WatchEvent> {
+    if let Some(finder) = finder.as_mut() {
+        result = finder.select(
+            frame.at,
+            &frame.original_frame,
+            track::filter(result, thresholds.min_line_confidence_percent),
+        );
+    }
+    let ink_still_visible = finder
+        .as_ref()
+        .is_none_or(|finder| finder.same_selected_position(&result.lines))
+        && signature.appears_in(&frame.original_frame);
+    let wait = match frame.motion.density(&result.lines) {
+        4.. => thresholds.active_interval.saturating_mul(2),
+        1..=3 => thresholds.active_interval,
+        _ if frame.stamp.cause == ReadCause::MaxWait => thresholds.active_interval,
+        _ => Duration::ZERO,
+    };
+    let (change, result) = detector.recognized(frame.at, result, ink_still_visible, wait)?;
+    Some(match change {
+        TextChange::Utterance { seq, revision } => {
+            if let Some(finder) = finder {
+                finder.sent(&result.lines, revision);
+            }
+            *signature = InkSignature::from_lines(&frame.original_frame, &result.lines);
+            WatchEvent::Utterance(Utterance {
                 seq,
                 revision,
                 text: result.text,
                 lines: result.lines,
                 rect: frame.rect,
                 captured_at: frame.captured_at,
-            }),
-            TextChange::Cleared { seq } => WatchEvent::Cleared { seq },
-        },
-    )
+                original_frame: frame.original_frame,
+            })
+        }
+        TextChange::Cleared { seq } => {
+            if let Some(finder) = finder {
+                finder.cleared();
+            }
+            *signature = InkSignature::default();
+            WatchEvent::Cleared { seq }
+        }
+    })
 }
 
 fn ocr_worker_stopped() -> OcrError {
@@ -411,6 +574,51 @@ fn ocr_worker_stopped() -> OcrError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utterance_reuses_the_original_capture_allocation() {
+        let thresholds = Thresholds::default();
+        let mut detector = Detector::new(thresholds);
+        let mut history = History::new();
+        let original = Arc::new(BgraImage {
+            width: 32,
+            height: 16,
+            data: [42, 53, 64, 255].repeat(512),
+        });
+        history.push(Duration::ZERO, Arc::clone(&original), thresholds.settle);
+        let captured_at = Instant::now();
+        let frame = InFlight {
+            stamp: detector.submitted(Duration::ZERO, Vec::new(), ReadCause::Settled),
+            at: Duration::ZERO,
+            rect: ScreenRect {
+                x: 32,
+                y: 16,
+                width: 32,
+                height: 16,
+            },
+            captured_at,
+            original_frame: Arc::clone(&original),
+            motion: history.composite().1,
+        };
+        let output = OcrOutput {
+            text: "字幕".into(),
+            lines: Vec::new(),
+            language: None,
+            elapsed: Duration::ZERO,
+        };
+        let Some(WatchEvent::Utterance(utterance)) = event_for(
+            &mut detector,
+            &mut InkSignature::default(),
+            None,
+            thresholds,
+            frame,
+            output,
+        ) else {
+            panic!("expected an utterance");
+        };
+        assert!(Arc::ptr_eq(&utterance.original_frame, &original));
+        assert_eq!(utterance.captured_at, captured_at);
+    }
 
     #[test]
     fn drop_wakes_a_sleeping_worker() {

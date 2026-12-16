@@ -13,7 +13,7 @@ mod capture;
 mod display;
 mod general;
 mod hotkey;
-mod labels;
+pub(super) mod labels;
 mod memory;
 mod menu;
 mod model;
@@ -40,11 +40,13 @@ use super::model_picker::{ModelPicker, ModelPickerEvent, PickerKind, PickerReque
 use super::theme::*;
 use super::words;
 use super::{CONTEXT_SETTINGS, CloseWindow, ViewEvent};
-use crate::state::{AppState, ModelsState, needs_api_key, translators_support};
+use crate::state::{AppState, ModelsState, QuickPage, needs_api_key, translators_support};
 
 use hotkey::HotkeyTarget;
 use labels::*;
 use menu::{Menu, MenuId, MenuItem};
+pub(super) use memory::memory_unused;
+pub(super) use model::unsupported_efforts;
 
 /// 導覽欄的寬、一項的高與間距。
 const NAV_W: f32 = 176.0;
@@ -56,6 +58,30 @@ const PAGE_HEADER_H: f32 = 60.0;
 const CONTENT_W: f32 = 760.0;
 /// 換頁時內容由下往上移動的距離。
 const ENTER_OFFSET: f32 = 8.0;
+
+/// 要設定視窗打開哪裡（快捷設定視窗的按鈕）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SettingsRequest {
+    /// 快捷設定這個分類對應的頁。
+    Page(QuickPage),
+    /// 某個記憶專案的內容。
+    Memory(String),
+    /// 「翻譯記憶」頁，打開新增記憶專案的欄位（快捷設定的「新增專案…」）。建立成功後 `app`（快捷設定裡
+    /// 「目前的應用程式」；空字串＝認不出來的應用程式）改用新專案。
+    NewProject { app: String },
+}
+
+/// 還沒被設定視窗拿走的 [`SettingsRequest`]。
+#[derive(Default)]
+struct PendingRequest(Option<SettingsRequest>);
+
+impl Global for PendingRequest {}
+
+/// 打開設定視窗並切到 `request` 指的地方。
+pub fn open_settings_at(state: &Entity<AppState>, request: SettingsRequest, cx: &mut App) {
+    cx.set_global(PendingRequest(Some(request)));
+    state.update(cx, |s, cx| s.open_settings(cx));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Page {
@@ -231,7 +257,7 @@ impl SettingsView {
         // 輸入框改了就存。
         type Store = fn(&mut SettingsView, String, &mut Context<SettingsView>);
         let [memory_source, memory_target, memory_note] = &memory.fields;
-        let text_inputs: [(&Entity<InputState>, Store); 14] = [
+        let text_inputs: [(&Entity<InputState>, Store); 15] = [
             (&name_input, |this, v, cx| this.edit_preset(cx, |p| p.name = v)),
             (&prompt_input, |this, v, cx| this.edit_preset(cx, |p| p.prompt = v)),
             (&shortcut_name_input, |this, v, cx| this.rename_shortcut(v, cx)),
@@ -246,6 +272,7 @@ impl SettingsView {
             (&border_color_input, |this, v, cx| this.edit_color(v, |st| &mut st.subtitle.border_color, cx)),
             (&memory.summary, |this, v, cx| this.edit_summary(v, cx)),
             (&memory.search, |this, _, cx| this.search_memory(cx)),
+            (&memory.new_name, |this, _, cx| this.edit_new_name(cx)),
             // 編輯一筆記憶：按儲存才存，這裡只更新欄位下面的提示。
             (memory_source, |_, _, cx| cx.notify()),
             (memory_target, |_, _, cx| cx.notify()),
@@ -269,6 +296,11 @@ impl SettingsView {
                 }
             }));
         }
+        subs.push(cx.subscribe_in(&memory.new_name, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
+            if let InputEvent::PressEnter { .. } = ev {
+                this.create_project(window, cx);
+            }
+        }));
         subs.push(cx.subscribe_in(&memory.summary, window, |this: &mut Self, _, ev: &InputEvent, window, cx| {
             if let InputEvent::Blur = ev {
                 this.blur_summary(window, cx);
@@ -279,8 +311,8 @@ impl SettingsView {
             this.sync_memory(window, cx);
             cx.notify();
         }));
-        // 字幕與回應視窗上「翻譯記憶」的按鈕。這個視窗第一次打開時，要求比它早到：建立完再看一次。
-        subs.push(live::on_memory_request(window, cx, Self::take_memory_request));
+        // 快捷設定要打開哪裡。這個視窗第一次打開時，要求比它早到：建立完再看一次。
+        subs.push(cx.observe_global_in::<PendingRequest>(window, Self::take_request));
         subs.push(cx.on_release(Self::finish_memory));
         // 錄製中的快捷鍵失去焦點就結束錄製。
         subs.push(cx.on_blur(&record_focus, window, |this: &mut Self, _, cx| {
@@ -332,13 +364,31 @@ impl SettingsView {
         if this.state.read(cx).settings.shortcuts.iter().any(Shortcut::watches) {
             this.state.update(cx, |s, cx| s.refresh_ocr_languages(cx));
         }
-        this.take_memory_request(window, cx);
+        this.take_request(window, cx);
         this
     }
 
-    fn take_memory_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(app) = live::take_memory_request(cx) {
-            self.show_memory(&app, window, cx);
+    fn take_request(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if cx.try_global::<PendingRequest>().is_none_or(|r| r.0.is_none()) {
+            return;
+        }
+        let Some(request) = cx.global_mut::<PendingRequest>().0.take() else { return };
+        match request {
+            SettingsRequest::Page(page) => {
+                self.picker = None;
+                let page = match page {
+                    QuickPage::Translate => Page::Model,
+                    QuickPage::Display => Page::Display,
+                    QuickPage::Subtitle => Page::Subtitle,
+                    QuickPage::Memory => Page::Memory,
+                };
+                if page == Page::Memory && self.memory_detail_open() {
+                    self.enter_memory(cx);
+                }
+                self.set_page(page, cx);
+            }
+            SettingsRequest::Memory(project) => self.show_memory(&project, window, cx),
+            SettingsRequest::NewProject { app } => self.start_new_project(Some(app), window, cx),
         }
     }
 
@@ -501,6 +551,8 @@ impl SettingsView {
             st_config::default_target_language(st_i18n::current()).into()
         } else if self.memory.fields.contains(input) || *input == self.memory.summary {
             SharedString::default()
+        } else if *input == self.memory.new_name {
+            tr!(zh_tw: "專案名稱", zh_cn: "项目名称", ja: "プロジェクト名", en: "Project name").into()
         } else if *input == self.font_search || *input == self.memory.search {
             tr!(zh_tw: "搜尋", zh_cn: "搜索", ja: "検索", en: "Search").into()
         } else if *input == self.key_input {
@@ -692,6 +744,7 @@ impl SettingsView {
             Page::Hotkey => {
                 state.hotkey_error.is_some()
                     || state.region_hotkey_error.is_some()
+                    || state.quick_hotkey_error.is_some()
                     || !state.shortcut_errors.is_empty()
                     || state.system_error.is_some()
             }
@@ -836,7 +889,7 @@ fn group(title: Div, first: bool) -> Div {
 }
 
 /// 由別的選擇決定、不能在這裡改的設定：是什麼決定的（例如「Google 翻譯」）放在徽章裡，後面是實際的值或「不適用」。
-fn settled_value(by: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
+pub(super) fn settled_value(by: impl Into<SharedString>, value: impl Into<SharedString>) -> Div {
     div()
         .flex()
         .items_center()
@@ -851,7 +904,7 @@ fn missing_key(settings: &Settings) -> bool {
 }
 
 /// 背景不透明度：`min`～100%，每步 10%。字幕可以到 0%（全透明），回應視窗最低 20%。
-fn opacity_stepper(
+pub(super) fn opacity_stepper(
     id: &'static str,
     state: &Entity<AppState>,
     value: f32,
@@ -874,7 +927,7 @@ fn opacity_stepper(
 }
 
 /// 平常沒有底色的元件滑過時的底色。
-fn hover_bg(hover: f32) -> Rgba {
+pub(super) fn hover_bg(hover: f32) -> Rgba {
     Rgba { a: hover.clamp(0.0, 1.0), ..CONTROL }
 }
 

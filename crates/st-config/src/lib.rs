@@ -137,6 +137,10 @@ pub const SUGGESTED_MODELS: &[&str] = &[
 pub const DEFAULT_HOTKEY: &str = "Ctrl+Shift+Space";
 /// 預設框選擷取快捷鍵（空字串＝不使用）。
 pub const DEFAULT_REGION_HOTKEY: &str = "Ctrl+Alt+Space";
+/// 預設的「快捷設定」快捷鍵（空字串＝不使用）。
+pub const DEFAULT_QUICK_SETTINGS_HOTKEY: &str = "Ctrl+Alt+Shift+Space";
+/// 「哪個應用程式用哪個記憶專案」最多記幾筆；超過時丟掉最舊的。
+pub const MAX_MEMORY_BINDINGS: usize = 200;
 
 /// 回應視窗背景不透明度的最低允許值（避免完全透明看不到文字）。
 pub const MIN_BACKGROUND_OPACITY: f32 = 0.2;
@@ -338,6 +342,12 @@ pub struct Settings {
     /// 框選擷取的快捷鍵；空字串＝不使用。預設 DEFAULT_REGION_HOTKEY（舊設定檔沒有這欄也是預設值）。
     #[serde(default = "default_region_hotkey", deserialize_with = "deserialize_region_hotkey")]
     pub region_hotkey: String,
+    /// 開關「快捷設定」小視窗的快捷鍵；空字串＝不使用。預設 DEFAULT_QUICK_SETTINGS_HOTKEY（舊設定檔沒有這欄也是預設值）。
+    #[serde(default = "default_quick_settings_hotkey", deserialize_with = "deserialize_quick_settings_hotkey")]
+    pub quick_settings_hotkey: String,
+    /// 「快捷設定」小視窗被拖到的位置；None＝還沒拖過，開在滑鼠所在螢幕的右下角。
+    #[serde(default, deserialize_with = "deserialize_or_default")]
+    pub quick_settings_position: Option<QuickSettingsPosition>,
     /// 自訂快捷鍵：每個綁一組自己的擷取設定。順序就是畫面上的順序。
     #[serde(default, deserialize_with = "deserialize_shortcuts")]
     pub shortcuts: Vec<Shortcut>,
@@ -365,9 +375,38 @@ pub struct Settings {
     /// 翻譯記憶：連續翻譯時，依應用程式記住術語、角色與情境，並請模型定期更新。
     #[serde(deserialize_with = "deserialize_true_unless_false")]
     pub auto_memory: bool,
+    /// 哪個應用程式用哪個記憶專案，舊的在前（[`Settings::bind_memory`] 加在最後面）。用法見 [`Settings::memory_project`]。
+    #[serde(default, deserialize_with = "deserialize_memory_bindings")]
+    pub memory_bindings: Vec<MemoryBinding>,
     /// 已經通知過的新版本號；同一版只通知一次。
     #[serde(deserialize_with = "deserialize_or_default")]
     pub notified_update: String,
+}
+
+/// 「快捷設定」小視窗的位置（實體像素、虛擬桌面座標，可能為負）。`x` 是左緣；`bottom` 時 `y` 是下緣，否則是上緣：
+/// 放在螢幕下半部的視窗內容變多時往上長，上半部的往下長。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickSettingsPosition {
+    pub x: i32,
+    pub y: i32,
+    #[serde(default)]
+    pub bottom: bool,
+}
+
+/// 一個應用程式用哪個記憶專案。
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryBinding {
+    /// 執行檔名；空字串＝認不出是哪個應用程式的時候。
+    #[serde(default)]
+    pub app: String,
+    /// 記憶專案的鍵（`st_memory::Profile::app`）；空字串＝不使用記憶。
+    #[serde(default)]
+    pub project: String,
+}
+
+/// 應用程式與記憶專案的名稱比對：不分大小寫。
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.chars().flat_map(char::to_lowercase).eq(b.chars().flat_map(char::to_lowercase))
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -482,6 +521,10 @@ pub struct Shortcut {
     /// 只有擷取固定範圍時有作用，判斷用 [`Shortcut::watches`]。
     #[serde(default, deserialize_with = "deserialize_or_default")]
     pub continuous: bool,
+    /// 連續翻譯時字幕的位置不固定：範圍可以圈得很大，由監看自己找出字幕，略過固定不動的介面文字。
+    /// false＝範圍裡的文字全部當成字幕。開始監看時讀一次，監看途中改了下一次開始才生效。
+    #[serde(default, deserialize_with = "deserialize_or_default")]
+    pub find_subtitles: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -585,6 +628,10 @@ fn default_region_hotkey() -> String {
     DEFAULT_REGION_HOTKEY.to_string()
 }
 
+fn default_quick_settings_hotkey() -> String {
+    DEFAULT_QUICK_SETTINGS_HOTKEY.to_string()
+}
+
 fn default_show_done_icon() -> bool {
     true
 }
@@ -643,6 +690,25 @@ where
 {
     let val = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value::<String>(val).unwrap_or_else(|_| default_region_hotkey()))
+}
+
+fn deserialize_quick_settings_hotkey<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value::<String>(val).unwrap_or_else(|_| default_quick_settings_hotkey()))
+}
+
+/// 不是陣列就是空的；陣列裡壞掉的項目丟掉。
+fn deserialize_memory_bindings<'de, D>(deserializer: D) -> Result<Vec<MemoryBinding>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let serde_json::Value::Array(items) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(Vec::new());
+    };
+    Ok(items.into_iter().filter_map(|item| serde_json::from_value::<MemoryBinding>(item).ok()).collect())
 }
 
 fn deserialize_show_done_icon<'de, D>(deserializer: D) -> Result<bool, D::Error>
@@ -918,6 +984,8 @@ impl Default for Settings {
             reasoning_effort: ReasoningEffort::Default,
             hotkey: DEFAULT_HOTKEY.to_string(),
             region_hotkey: DEFAULT_REGION_HOTKEY.to_string(),
+            quick_settings_hotkey: DEFAULT_QUICK_SETTINGS_HOTKEY.to_string(),
+            quick_settings_position: None,
             shortcuts: Vec::new(),
             display_mode: DisplayMode::Window,
             active_preset: "translate".to_string(),
@@ -931,6 +999,7 @@ impl Default for Settings {
             launch_at_startup: false,
             auto_update_check: true,
             auto_memory: true,
+            memory_bindings: Vec::new(),
             notified_update: String::new(),
         }
     }
@@ -1399,6 +1468,19 @@ impl Settings {
         if trimmed_region_hotkey.len() != self.region_hotkey.len() {
             self.region_hotkey = trimmed_region_hotkey.to_string();
         }
+        let trimmed_quick_hotkey = self.quick_settings_hotkey.trim();
+        if trimmed_quick_hotkey.len() != self.quick_settings_hotkey.len() {
+            self.quick_settings_hotkey = trimmed_quick_hotkey.to_string();
+        }
+        // 同一個應用程式只留最後一筆（越後面越新），去掉頭尾空白，超過上限丟掉最舊的。
+        let mut bindings = std::mem::take(&mut self.memory_bindings);
+        for binding in &mut bindings {
+            binding.app = binding.app.trim().to_string();
+            binding.project = binding.project.trim().to_string();
+        }
+        for binding in bindings {
+            self.bind_memory(&binding.app, &binding.project);
+        }
         let trimmed_ocr_lang = self.ocr.windows_language.trim();
         if trimmed_ocr_lang.len() != self.ocr.windows_language.len() {
             self.ocr.windows_language = trimmed_ocr_lang.to_string();
@@ -1566,6 +1648,58 @@ impl Settings {
     }
 
     /// 依 id 找自訂快捷鍵。
+    /// 這個應用程式（執行檔名；空字串＝認不出來）要用哪個記憶專案。決定的規則只寫在這裡：
+    /// 1. 有對照：用對照的專案；對照是「不使用記憶」就不用。
+    /// 2. 沒有對照、認得出應用程式：用執行檔名當專案（自動建立的專案）。
+    /// 3. 沒有對照、認不出應用程式：不用記憶。
+    ///
+    /// 「自動記憶」關掉時一律不用。
+    pub fn memory_project<'a>(&'a self, app: &'a str) -> Option<&'a str> {
+        if !self.auto_memory {
+            return None;
+        }
+        self.chosen_project(app)
+    }
+
+    /// [`Settings::memory_project`] 的規則，但不看「自動記憶」開關：這個應用程式選的是哪個專案（快捷設定顯示用）。
+    pub fn chosen_project<'a>(&'a self, app: &'a str) -> Option<&'a str> {
+        let app = app.trim();
+        match self.memory_binding(app) {
+            Some(project) => Some(project).filter(|p| !p.is_empty()),
+            None => Some(app).filter(|a| !a.is_empty()),
+        }
+    }
+
+    /// 這個應用程式有沒有對照：有的話是專案的鍵（空字串＝不使用記憶）。
+    pub fn memory_binding(&self, app: &str) -> Option<&str> {
+        let app = app.trim();
+        self.memory_bindings.iter().rev().find(|b| same_name(&b.app, app)).map(|b| b.project.as_str())
+    }
+
+    /// 讓這個應用程式改用 `project`（空字串＝不使用記憶）。舊的對照換掉、放到最後面；超過上限丟掉最舊的。
+    pub fn bind_memory(&mut self, app: &str, project: &str) {
+        let app = app.trim();
+        self.memory_bindings.retain(|b| !same_name(&b.app, app));
+        self.memory_bindings.push(MemoryBinding { app: app.to_string(), project: project.trim().to_string() });
+        let over = self.memory_bindings.len().saturating_sub(MAX_MEMORY_BINDINGS);
+        self.memory_bindings.drain(..over);
+    }
+
+    /// 專案被刪掉了：指到它的對照一起拿掉。有拿掉回傳 `true`。
+    pub fn unbind_project(&mut self, project: &str) -> bool {
+        let before = self.memory_bindings.len();
+        self.memory_bindings.retain(|b| b.project.is_empty() || !same_name(&b.project, project));
+        self.memory_bindings.len() != before
+    }
+
+    /// 對照到這個專案的應用程式（舊的在前）。
+    pub fn apps_using_project<'a>(&'a self, project: &'a str) -> impl Iterator<Item = &'a str> + 'a {
+        self.memory_bindings
+            .iter()
+            .filter(move |b| !b.project.is_empty() && same_name(&b.project, project))
+            .map(|b| b.app.as_str())
+    }
+
     pub fn shortcut(&self, id: &str) -> Option<&Shortcut> {
         self.shortcuts.iter().find(|s| s.id == id)
     }
@@ -2938,6 +3072,7 @@ mod tests {
             send: Some(SendMode::Text),
             display: Some(DisplayMode::Subtitle),
             continuous: true,
+            find_subtitles: true,
         };
         let id_select = s.add_shortcut_at(1_700_000_000_020);
         *s.shortcut_mut(&id_select).unwrap() = Shortcut {
@@ -2957,6 +3092,7 @@ mod tests {
             send: Some(SendMode::Image),
             display: Some(DisplayMode::Window),
             continuous: false,
+            find_subtitles: false,
         };
         let id_default = s.add_shortcut_at(1_700_000_000_030);
 
@@ -3263,6 +3399,148 @@ mod tests {
     }
 
     #[test]
+    fn quick_settings_hotkey_and_position_round_trip_and_tolerate_old_files() {
+        let dir = unique_temp_dir("quick-settings");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+
+        // 舊設定檔沒有這兩欄：快捷鍵是預設值，位置還沒有。
+        fs::write(&path, r#"{ "hotkey": "Ctrl+Shift+Space" }"#).unwrap();
+        let old = Settings::load_from(&path);
+        assert_eq!(old.quick_settings_hotkey, DEFAULT_QUICK_SETTINGS_HOTKEY);
+        assert_eq!(old.quick_settings_position, None);
+
+        // 壞掉的值：快捷鍵回到預設，位置當作沒有；空白會修掉。
+        fs::write(&path, r#"{ "quick_settings_hotkey": 7, "quick_settings_position": "here" }"#).unwrap();
+        let bad = Settings::load_from(&path);
+        assert_eq!(bad.quick_settings_hotkey, DEFAULT_QUICK_SETTINGS_HOTKEY);
+        assert_eq!(bad.quick_settings_position, None);
+        fs::write(&path, r#"{ "quick_settings_hotkey": "  F8 " }"#).unwrap();
+        assert_eq!(Settings::load_from(&path).quick_settings_hotkey, "F8");
+
+        let s = Settings {
+            quick_settings_hotkey: String::new(),
+            quick_settings_position: Some(QuickSettingsPosition { x: -1800, y: 1040, bottom: true }),
+            ..Settings::default()
+        };
+        s.save_to(&path).unwrap();
+        let loaded = Settings::load_from(&path);
+        assert_eq!(loaded.quick_settings_hotkey, "");
+        assert_eq!(loaded.quick_settings_position, s.quick_settings_position);
+        // 位置少了 bottom 也讀得到（當作上緣）。
+        fs::write(&path, r#"{ "quick_settings_position": { "x": 10, "y": 20 } }"#).unwrap();
+        assert_eq!(
+            Settings::load_from(&path).quick_settings_position,
+            Some(QuickSettingsPosition { x: 10, y: 20, bottom: false })
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn bound(app: &str, project: &str) -> MemoryBinding {
+        MemoryBinding { app: app.into(), project: project.into() }
+    }
+
+    #[test]
+    fn memory_project_follows_bindings_then_the_app() {
+        let mut s = Settings::default();
+        // 沒有對照：認得出就用執行檔名，認不出就不用。
+        assert_eq!(s.memory_project("Game.exe"), Some("Game.exe"));
+        assert_eq!(s.memory_project(""), None);
+        assert_eq!(s.memory_project("  "), None);
+
+        s.bind_memory("game.EXE", "日文遊戲");
+        s.bind_memory("", "模擬器");
+        s.bind_memory("browser.exe", "");
+        // 對照不分大小寫；認不出的應用程式也可以對照；對照「不使用記憶」就不用。
+        assert_eq!(s.memory_project("GAME.exe"), Some("日文遊戲"));
+        assert_eq!(s.memory_project(""), Some("模擬器"));
+        assert_eq!(s.memory_project("browser.exe"), None);
+        assert_eq!(s.memory_binding("Browser.EXE"), Some(""));
+        assert_eq!(s.memory_project("other.exe"), Some("other.exe"));
+
+        // 自動記憶關掉：一律不用（選的專案照樣記得）。
+        s.auto_memory = false;
+        assert_eq!(s.memory_project("game.exe"), None);
+        assert_eq!(s.memory_project("other.exe"), None);
+        assert_eq!(s.chosen_project("game.exe"), Some("日文遊戲"));
+        assert_eq!(s.chosen_project("browser.exe"), None);
+    }
+
+    #[test]
+    fn memory_bindings_replace_keep_the_newest_and_drop_deleted_projects() {
+        let mut s = Settings::default();
+        s.bind_memory("a.exe", "一");
+        s.bind_memory("b.exe", "二");
+        s.bind_memory("A.EXE", "三");
+        assert_eq!(s.memory_bindings, [bound("b.exe", "二"), bound("A.EXE", "三")]);
+
+        s.bind_memory("c.exe", "三");
+        assert_eq!(s.apps_using_project("三").collect::<Vec<_>>(), ["A.EXE", "c.exe"]);
+        // 刪掉專案：指到它的對照一起拿掉（大小寫不同也算），「不使用記憶」的不受影響。
+        s.bind_memory("d.exe", "");
+        assert!(s.unbind_project("三"));
+        assert!(!s.unbind_project("三"));
+        assert_eq!(s.memory_bindings, [bound("b.exe", "二"), bound("d.exe", "")]);
+        assert!(s.unbind_project("二"));
+        assert_eq!(s.memory_bindings, [bound("d.exe", "")]);
+
+        // 上限：丟掉最舊的。
+        let mut s = Settings::default();
+        for i in 0..MAX_MEMORY_BINDINGS + 5 {
+            s.bind_memory(&format!("app{i}.exe"), "p");
+        }
+        assert_eq!(s.memory_bindings.len(), MAX_MEMORY_BINDINGS);
+        assert_eq!(s.memory_bindings[0].app, "app5.exe");
+        assert_eq!(s.memory_binding("app4.exe"), None);
+        // 重新對照舊的那一個：移到最後，不會被擠掉。
+        s.bind_memory("app5.exe", "q");
+        s.bind_memory("new.exe", "p");
+        assert_eq!(s.memory_binding("app5.exe"), Some("q"));
+        assert_eq!(s.memory_binding("app6.exe"), None);
+    }
+
+    #[test]
+    fn memory_bindings_are_tidied_when_loaded() {
+        let dir = unique_temp_dir("memory-bindings");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        fs::write(
+            &path,
+            r#"{ "memory_bindings": [
+                { "app": " Game.exe ", "project": " 一 " },
+                { "app": "x.exe" },
+                42,
+                { "app": "GAME.EXE", "project": "二" }
+            ] }"#,
+        )
+        .unwrap();
+        let loaded = Settings::load_from(&path);
+        assert_eq!(loaded.memory_bindings, [bound("x.exe", ""), bound("GAME.EXE", "二")]);
+        assert_eq!(loaded.memory_project("game.exe"), Some("二"));
+
+        let many: Vec<String> = (0..MAX_MEMORY_BINDINGS + 3)
+            .map(|i| format!(r#"{{ "app": "app{i}.exe", "project": "p" }}"#))
+            .collect();
+        fs::write(&path, format!(r#"{{ "memory_bindings": [{}] }}"#, many.join(","))).unwrap();
+        let loaded = Settings::load_from(&path);
+        assert_eq!(loaded.memory_bindings.len(), MAX_MEMORY_BINDINGS);
+        assert_eq!(loaded.memory_bindings[0].app, "app3.exe");
+
+        fs::write(&path, r#"{ "memory_bindings": "nope" }"#).unwrap();
+        assert!(Settings::load_from(&path).memory_bindings.is_empty());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn names_compare_without_case() {
+        assert!(same_name("Game.EXE", "game.exe"));
+        assert!(same_name("Ärger", "ärger"));
+        assert!(!same_name("game.exe", "game.ex"));
+    }
+
+    #[test]
     fn continuous_needs_a_fixed_region_and_tolerates_old_files() {
         let old: Shortcut = serde_json::from_str(r#"{"id":"a","capture":"fixed"}"#).unwrap();
         assert!(!old.continuous && !old.watches());
@@ -3272,5 +3550,17 @@ mod tests {
         assert!(on.watches());
         let screen = Shortcut { capture: ShortcutCapture::Screen, ..on };
         assert!(!screen.watches());
+    }
+
+    #[test]
+    fn find_subtitles_defaults_off_and_round_trips() {
+        let old: Shortcut = serde_json::from_str(r#"{"id":"a","capture":"fixed","continuous":true}"#).unwrap();
+        assert!(!old.find_subtitles, "舊設定檔沒有這一項：固定位置");
+        let bad: Shortcut = serde_json::from_str(r#"{"id":"a","find_subtitles":"yes"}"#).unwrap();
+        assert!(!bad.find_subtitles);
+        let on = Shortcut { id: "a".into(), find_subtitles: true, ..Shortcut::default() };
+        let json = serde_json::to_string(&on).unwrap();
+        assert!(json.contains(r#""find_subtitles":true"#));
+        assert_eq!(serde_json::from_str::<Shortcut>(&json).unwrap(), on);
     }
 }

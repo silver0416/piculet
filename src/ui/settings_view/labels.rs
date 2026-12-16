@@ -159,12 +159,9 @@ pub fn shortcut_model<'a>(s: &'a Settings, shortcut: &'a Shortcut) -> &'a str {
     shortcut.model.as_deref().unwrap_or(&s.model)
 }
 
-/// 這個快捷鍵實際的顯示方式：沒有指定就跟著一般設定。連續翻譯還不能用覆蓋原文，一律改用字幕。
+/// 這個快捷鍵實際的顯示方式：沒有指定就跟著一般設定。
 pub fn shortcut_display(s: &Settings, shortcut: &Shortcut) -> DisplayMode {
-    match shortcut.display.unwrap_or(s.display_mode) {
-        DisplayMode::Overlay if shortcut.watches() => DisplayMode::Subtitle,
-        display => display,
-    }
+    shortcut.display.unwrap_or(s.display_mode)
 }
 
 /// 固定只做翻譯的原因：翻譯服務的名稱，或「覆蓋原文」。這種的用不到提示詞，也只送辨識文字。
@@ -327,16 +324,21 @@ mod tests {
     }
 
     #[test]
-    fn continuous_translation_never_uses_overlay() {
-        let mut s = Settings { display_mode: DisplayMode::Overlay, ..Settings::default() };
-        let mut c = Shortcut { continuous: true, capture: ShortcutCapture::Fixed, ..Shortcut::default() };
-        assert_eq!(shortcut_display(&s, &c), DisplayMode::Subtitle);
-        assert_eq!(prompt_unused(&s, &c), None, "用字幕顯示，提示詞照常用");
-        c.continuous = false;
-        assert_eq!(shortcut_display(&s, &c), DisplayMode::Overlay);
-        c.continuous = true;
-        c.display = Some(DisplayMode::Window);
-        s.display_mode = DisplayMode::Window;
-        assert_eq!(shortcut_display(&s, &c), DisplayMode::Window);
+    fn continuous_translation_can_use_overlay() {
+        st_i18n::scoped(Lang::ZhTw, || {
+            let mut s = Settings { display_mode: DisplayMode::Overlay, ..Settings::default() };
+            let mut c = Shortcut { continuous: true, capture: ShortcutCapture::Fixed, ..Shortcut::default() };
+            // 連續翻譯也能即時蓋字：跟著一般設定的覆蓋原文，提示詞一樣用不上。
+            assert_eq!(shortcut_display(&s, &c), DisplayMode::Overlay);
+            assert_eq!(prompt_unused(&s, &c), Some("覆蓋原文"));
+            assert_eq!(text_only(&s, &c), Some("覆蓋原文"));
+            c.display = Some(DisplayMode::Window);
+            assert_eq!(shortcut_display(&s, &c), DisplayMode::Window);
+            assert_eq!(prompt_unused(&s, &c), None);
+            assert_eq!(text_only(&s, &c), Some("連續翻譯"));
+            s.display_mode = DisplayMode::Subtitle;
+            c.display = Some(DisplayMode::Overlay);
+            assert_eq!(shortcut_display(&s, &c), DisplayMode::Overlay);
+        });
     }
 }

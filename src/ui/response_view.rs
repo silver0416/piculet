@@ -31,7 +31,7 @@ use super::theme::*;
 use super::typewriter::{Frame, Typewriter};
 use super::{model_info, words};
 use super::{CONTEXT_RESPONSE, CloseWindow, CopyResponse, Regenerate, StopResponse, ViewEvent};
-use crate::state::{AppState, OcrChoice, Phase, Session};
+use crate::state::{AppState, OcrChoice, Phase, QuickPage, Session};
 
 /// 視窗至少這麼寬，標題列的標誌旁邊才放字標。
 const WORDMARK_MIN_W: f32 = 460.0;
@@ -1037,14 +1037,14 @@ impl ResponseView {
             .map(|b| if narrow { b } else { b.label(words::stop()) })
             .tooltip(live::stop_label())
             .on_click(cx.listener(|this, _, _, cx| this.state.update(cx, |s, cx| s.stop_watch(cx))));
-        // 用的是哪個應用程式的翻譯記憶，按了打開它。
-        let memory = live.memory.clone().map(|app| {
+        // 連續翻譯用得到翻譯記憶時：按了打開「快捷設定」的「記憶」，換記憶專案。
+        let memory = live.memory.clone().map(|tip| {
             let state = self.state.clone();
             Btn::new("open-memory")
                 .round()
                 .icon(Icon::NotebookText)
-                .tooltip(live::memory_label(&app))
-                .on_click(move |_, _, cx| live::open_memory(&state, app.clone(), cx))
+                .tooltip(tip)
+                .on_click(move |_, _, cx| state.update(cx, |s, cx| s.open_quick_settings(Some(QuickPage::Memory), cx)))
         });
         footer_bar()
             .child(live_badge(label, live.paused.is_some()).h(px(24.)).px(px(10.)).text_size(px(FS_SM)))

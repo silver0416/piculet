@@ -49,6 +49,31 @@ pub fn memory() -> &'static str {
     tr!(zh_tw: "翻譯記憶", zh_cn: "翻译记忆", ja: "翻訳メモリ", en: "Translation memory")
 }
 
+/// 「自動記憶」開關（設定的記憶頁、快捷設定）。
+pub fn auto_memory() -> &'static str {
+    tr!(zh_tw: "自動記憶", zh_cn: "自动记忆", ja: "自動記憶", en: "Automatic memory")
+}
+
+/// 「記憶專案」：一份翻譯記憶（設定的記憶頁、快捷設定）。
+pub fn memory_projects() -> &'static str {
+    tr!(zh_tw: "記憶專案", zh_cn: "记忆项目", ja: "メモリプロジェクト", en: "Memory projects")
+}
+
+/// 「新增專案」（設定的記憶頁；快捷設定的清單後面加「…」）。
+pub fn new_project() -> &'static str {
+    tr!(zh_tw: "新增專案", zh_cn: "新建项目", ja: "新規プロジェクト", en: "New project")
+}
+
+/// 這個應用程式不使用翻譯記憶。
+pub fn no_memory() -> &'static str {
+    tr!(zh_tw: "不使用記憶", zh_cn: "不使用记忆", ja: "メモリを使用しない", en: "Don't use memory")
+}
+
+/// 認不出目前是哪個應用程式。
+pub fn no_app() -> &'static str {
+    tr!(zh_tw: "未偵測到應用程式", zh_cn: "未检测到应用程序", ja: "アプリが検出されていません", en: "No app detected")
+}
+
 /// 沒有用決策模型時怎麼挑辨識結果（設定的決策模型、回應視窗的辨識摘要）。
 pub fn local_rule() -> &'static str {
     tr!(zh_tw: "本機規則", zh_cn: "本地规则", ja: "ローカル規則", en: "Local rule")

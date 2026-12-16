@@ -17,6 +17,31 @@ pub const MAX_SUMMARY_CHARS: usize = 600;
 /// 視窗標題清洗後的長度上限。
 pub(crate) const MAX_TITLE_CHARS: usize = 200;
 
+/// 手動建立的記憶專案，名稱最多幾個字。
+pub const MAX_PROJECT_NAME_CHARS: usize = 48;
+
+/// 記憶專案的名稱不能用的原因（和現有專案重複由呼叫端比對）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProjectNameError {
+    /// 整理後沒有字。
+    Empty,
+    /// 超過 [`MAX_PROJECT_NAME_CHARS`] 個字。
+    TooLong,
+}
+
+/// 使用者取的記憶專案名稱整理成專案的鍵（[`Profile::app`]）：去掉頭尾空白、換行與連續空白併成一個、拿掉控制字元，
+/// 和存檔時的整理一樣，所以存下去的鍵就是這個名稱。整理後是空的或超過 [`MAX_PROJECT_NAME_CHARS`] 個字就不能用。
+pub fn project_name(raw: &str) -> Result<String, ProjectNameError> {
+    let name = sanitize_field(raw, MAX_PROJECT_NAME_CHARS + 1);
+    if name.is_empty() {
+        Err(ProjectNameError::Empty)
+    } else if name.chars().count() > MAX_PROJECT_NAME_CHARS {
+        Err(ProjectNameError::TooLong)
+    } else {
+        Ok(name)
+    }
+}
+
 /// 單一應用程式的跨次啟動翻譯記憶。
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {

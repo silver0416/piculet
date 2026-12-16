@@ -125,6 +125,15 @@ fn main() {
                                 state.update(cx, |s, cx| s.on_custom_hotkey(hotkey, cx));
                             }
                         }
+                        SystemEvent::QuickSettingsHotkeyPressed => {
+                            // 同一個快捷鍵開關「快捷設定」；錄製新快捷鍵期間一樣不算數。
+                            if !state.read(cx).recording_hotkey {
+                                wm.update(cx, |wm, cx| wm.toggle_quick_settings(cx));
+                            }
+                        }
+                        SystemEvent::OpenQuickSettings => {
+                            wm.update(cx, |wm, cx| wm.show_quick_settings(None, cx));
+                        }
                         SystemEvent::EscapePressed => {
                             wm.update(cx, |wm, cx| wm.dismiss_subtitle(cx));
                         }

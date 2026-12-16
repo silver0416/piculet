@@ -2,12 +2,15 @@
 
 mod change;
 mod detection;
+mod stability;
+mod track;
 mod worker;
 
 use st_i18n::tr;
-use st_ocr::{Engine, OcrError, OcrLine};
+use st_ocr::{BgraImage, Engine, OcrError, OcrLine};
 use st_platform::{PlatformError, ScreenRect};
 use std::fmt;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use worker::ChangeWatch;
@@ -32,6 +35,10 @@ pub struct Thresholds {
     pub max_wait: Duration,
     pub empty_confirmation: Duration,
     pub fallback_interval: Duration,
+    /// Minimum time between OCR attempts triggered by sustained or off-band motion.
+    pub motion_interval: Duration,
+    /// Paddle lines below this confidence percentage are discarded. Unscored lines are kept.
+    pub min_line_confidence_percent: u8,
     pub edge_brightness: u8,
     pub edge_contrast: u8,
     pub changed_samples_per_tile: u8,
@@ -46,6 +53,8 @@ impl Default for Thresholds {
             max_wait: Duration::from_millis(1750),
             empty_confirmation: Duration::from_millis(250),
             fallback_interval: Duration::from_secs(2),
+            motion_interval: Duration::from_secs(1),
+            min_line_confidence_percent: 60,
             edge_brightness: 190,
             edge_contrast: 25,
             changed_samples_per_tile: 2,
@@ -59,6 +68,9 @@ pub struct WatchOptions {
     pub rect: ScreenRect,
     pub ocr: Engine,
     pub thresholds: Thresholds,
+    /// 字幕位置不固定：`rect` 可以圈得很大，由監看自己找出字幕，略過固定不動的介面文字。
+    /// false＝`rect` 裡的文字全部當成字幕（範圍貼著字幕圈的用法）。
+    pub find_subtitles: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -70,6 +82,8 @@ pub struct Utterance {
     pub lines: Vec<OcrLine>,
     pub rect: ScreenRect,
     pub captured_at: Instant,
+    /// The unmodified cropped capture at `captured_at`, before temporal compositing.
+    pub original_frame: Arc<BgraImage>,
 }
 
 #[derive(Clone, Debug)]

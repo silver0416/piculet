@@ -1,6 +1,7 @@
 //! 「覆蓋原文」的狀態：畫面上每一塊原文的位置、取樣到的顏色與譯文。
 //!
-//! 位置與顏色由本機辨識和 st-overlay 算出來，模型只負責按編號翻譯文字。
+//! 位置與顏色由本機辨識和 st-overlay 算出來，模型只負責按編號翻譯文字。單次擷取和連續翻譯的即時蓋字用同一套
+//! 資料與繪製；連續翻譯的每一句由 `watch.rs` 用那一句的畫面與行框建立，什麼時候蓋、什麼時候收也由它決定。
 
 // 覆蓋層的畫面接上之前，有幾個給它用的方法還沒有人呼叫。
 #![allow(dead_code)]
@@ -125,6 +126,19 @@ impl Session {
         }
         self.text = overlay.text();
     }
+
+    /// 連續翻譯遇到這一輪翻過的同一句：直接用記得的譯文。覆蓋原文只有一塊時才會走到這裡（`reusable`）。
+    pub(super) fn fill_cached(&mut self, text: String) {
+        match self.overlay.as_mut() {
+            Some(overlay) => {
+                if let Some(block) = overlay.blocks.first_mut() {
+                    block.translation = Some(text);
+                }
+                self.text = overlay.text();
+            }
+            None => self.text = text,
+        }
+    }
 }
 
 impl Overlay {
@@ -185,15 +199,16 @@ impl Overlay {
 impl AppState {
     /// 覆蓋原文的請求：每一塊一行送出去。這個顯示方式固定只做翻譯，不用使用者選的提示詞。
     pub(super) fn start_overlay_request(&mut self, id: u64, cx: &mut Context<Self>) {
-        // 模型翻譯時，這個應用程式的翻譯記憶裡出現在畫面上的術語與角色也帶上。
+        // 模型翻譯時，這個應用程式用的記憶專案裡出現在畫面上的術語與角色也帶上。
+        // 連續翻譯送出的一句已經帶好這一輪的前文與回想（和字幕模式一樣），不再另外找。
         let memory = self
             .current
             .as_ref()
-            .filter(|s| s.id == id && Translator::from_model(&s.model).is_none())
-            .and_then(|s| Some((s.app.as_deref()?, s.overlay.as_ref()?)))
-            .and_then(|(app, overlay)| {
+            .filter(|s| s.id == id && !s.continuous && Translator::from_model(&s.model).is_none())
+            .and_then(|s| Some((s.project.as_deref()?, s.overlay.as_ref()?)))
+            .and_then(|(project, overlay)| {
                 let text = overlay.blocks.iter().map(|b| b.source.as_str()).collect::<Vec<_>>().join("\n");
-                self.recall_for_capture(app, &text)
+                self.recall_for_capture(project, &text)
             });
         let settings = &self.settings;
         let target = settings.target_language.trim().to_string();
@@ -228,18 +243,26 @@ impl AppState {
             return;
         }
 
+        let (context, memory) = match s.continuous {
+            true => (s.context.clone(), s.memory.clone()),
+            false => (None, memory),
+        };
+        let mut system_prompt = st_config::text_system_prompt(lang).to_string();
+        if context.is_some() {
+            system_prompt.push_str(st_config::context_system_note(lang));
+        }
+        if memory.is_some() {
+            system_prompt.push_str(st_config::memory_system_note(lang));
+        }
         let reasoning_effort = resolve_effort(settings.reasoning_effort, find_model(&self.models, &s.model));
         let req = ChatRequest {
             api_key: settings.api_key.trim().to_string(),
             model: s.model.clone(),
-            system_prompt: match &memory {
-                Some(_) => format!("{}{}", st_config::text_system_prompt(lang), st_config::memory_system_note(lang)),
-                None => st_config::text_system_prompt(lang).to_string(),
-            },
+            system_prompt,
             user_prompt: st_config::overlay_prompt(lang, &target),
             image: None,
             screen_text: Some(overlay.numbered()),
-            context: None,
+            context,
             memory,
             max_tokens: Some(max_tokens_for(reasoning_effort.as_deref())),
             temperature: Some(0.2),
@@ -283,17 +306,20 @@ impl AppState {
         s.phase = Phase::Done;
         s.finished_at = Some(Instant::now());
         s.task = None;
+        // 連續翻譯的一句：記下來當之後的前文與快取。
+        self.remember_line(id, cx);
         cx.emit(AppEvent::SessionFinished { id });
         cx.notify();
     }
 
     /// 覆蓋層出現後盯著擷取範圍：底下的畫面換了，譯文就不該繼續留在原來的位置。
+    /// 只有單次擷取會用：連續翻譯什麼時候換、什麼時候收由監看決定（`watch.rs` 的 `Cover`）。
     pub(super) fn watch_overlay_screen(&mut self, id: u64, cx: &mut Context<Self>) {
         // 除錯時允許擷取自己的視窗：覆蓋層自己就會被當成畫面變了。
         if std::env::var_os("PICULET_ALLOW_CAPTURE").is_some() {
             return;
         }
-        let Some(s) = self.current.as_mut().filter(|s| s.id == id) else { return };
+        let Some(s) = self.current.as_mut().filter(|s| s.id == id && !s.continuous) else { return };
         let Some(rect) = s.overlay.as_ref().map(|o| o.rect) else { return };
         let (tx, rx) = async_channel::bounded(1);
         let watch = st_watch::watch_for_change(rect, SCREEN_CHANGE, move || {

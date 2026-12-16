@@ -5,7 +5,6 @@
 
 use std::time::{Duration, Instant};
 
-use gpui::{App, Entity, Global};
 use st_config::{DisplayMode, Translator};
 use st_i18n::tr;
 
@@ -22,7 +21,7 @@ const DIM_FOR: Duration = Duration::from_millis(200);
 pub struct Live {
     /// 暫停的原因（已是目前介面語言）。
     pub paused: Option<String>,
-    /// 正在用哪個應用程式的翻譯記憶（[`memory_app`]）。
+    /// 翻譯記憶按鈕的提示（[`memory_tooltip`]）；用不到翻譯記憶、不顯示按鈕時是 None。
     pub memory: Option<String>,
     /// 這一輪已經有幾句。0＝還沒有第一句：`AppState::current` 是開始之前的，不能拿來顯示。
     pub lines: u64,
@@ -31,7 +30,7 @@ pub struct Live {
 impl Live {
     pub fn of(state: &AppState, mode: DisplayMode) -> Option<Self> {
         let watch = state.watching().filter(|w| w.display_mode == mode)?;
-        Some(Self { paused: watch.paused.clone(), memory: memory_app(state).map(str::to_string), lines: watch.lines })
+        Some(Self { paused: watch.paused.clone(), memory: memory_tooltip(state), lines: watch.lines })
     }
 }
 
@@ -76,22 +75,35 @@ impl Held {
 
 // ───────────────────────── 翻譯記憶 ─────────────────────────
 
-/// 正在進行的連續翻譯用的是哪個應用程式的翻譯記憶（執行檔名）。沒有在用就是 None：認不出應用程式、記憶關閉，
-/// 或這個快捷鍵現在用的是翻譯服務（監看途中也可能換模型，所以看目前的設定）。
-pub fn memory_app(state: &AppState) -> Option<&str> {
-    let watch = state.watching()?;
+/// 正在進行的連續翻譯用得到翻譯記憶：「自動記憶」開著，而且這個快捷鍵現在用的是模型，不是翻譯服務
+/// （監看途中也可能換模型，所以看目前的設定）。還沒選記憶專案也算。
+pub fn memory_applies(state: &AppState) -> bool {
+    let Some(watch) = state.watching() else { return false };
     let settings = &state.settings;
     let model = settings.shortcut(&watch.shortcut_id).and_then(|s| s.model.as_deref()).unwrap_or(&settings.model);
-    watch.app.as_deref().filter(|_| Translator::from_model(model).is_none())
+    settings.auto_memory && Translator::from_model(model).is_none()
 }
 
-/// 「翻譯記憶：Game.exe」（工具列按鈕的提示）。
-pub fn memory_label(app: &str) -> String {
-    /// 字幕可能很窄，太長的檔名會讓提示伸出視窗。
+/// 正在進行的連續翻譯用的記憶專案。沒有在用（[`memory_applies`] 不成立，或這個應用程式不使用記憶）就是 None。
+pub fn memory_project(state: &AppState) -> Option<&str> {
+    state.watching()?.project.as_deref().filter(|_| memory_applies(state))
+}
+
+/// 字幕與回應視窗的翻譯記憶按鈕的提示；用不到翻譯記憶時是 None（不顯示按鈕）。
+pub fn memory_tooltip(state: &AppState) -> Option<String> {
+    memory_applies(state).then(|| memory_label(memory_project(state)))
+}
+
+/// 「翻譯記憶：日文遊戲」；沒有選記憶專案時是「翻譯記憶：未選擇」。
+pub fn memory_label(project: Option<&str>) -> String {
+    /// 字幕可能很窄，太長的名稱會讓提示伸出視窗。
     const MAX_CHARS: usize = 28;
-    let name: String = match app.char_indices().nth(MAX_CHARS) {
-        Some((end, _)) => format!("{}…", &app[..end]),
-        None => app.into(),
+    let name: String = match project {
+        Some(project) => match project.char_indices().nth(MAX_CHARS) {
+            Some((end, _)) => format!("{}…", &project[..end]),
+            None => project.into(),
+        },
+        None => tr!(zh_tw: "未選擇", zh_cn: "未选择", ja: "未選択", en: "None selected").into(),
     };
     let title = words::memory();
     tr!(
@@ -102,34 +114,42 @@ pub fn memory_label(app: &str) -> String {
     )
 }
 
-/// 要設定視窗打開哪個應用程式的翻譯記憶；設定視窗拿走之後是 None。
-#[derive(Default)]
-struct MemoryRequest(Option<String>);
-
-impl Global for MemoryRequest {}
-
-/// 打開設定視窗並切到 `app` 的翻譯記憶。
-pub fn open_memory(state: &Entity<AppState>, app: String, cx: &mut App) {
-    cx.set_global(MemoryRequest(Some(app)));
-    state.update(cx, |s, cx| s.open_settings(cx));
-}
-
-/// 取走還沒處理的 [`open_memory`]。
-pub fn take_memory_request(cx: &mut App) -> Option<String> {
-    cx.try_global::<MemoryRequest>()?.0.as_ref()?;
-    cx.global_mut::<MemoryRequest>().0.take()
-}
-
-/// 設定視窗已經開過時，用這個得知有新的 [`open_memory`]。
-pub fn on_memory_request<V: 'static>(
-    window: &gpui::Window,
-    cx: &mut gpui::Context<V>,
-    f: impl FnMut(&mut V, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
-) -> gpui::Subscription {
-    cx.observe_global_in::<MemoryRequest>(window, f)
-}
-
 // ───────────────────────── 用詞 ─────────────────────────
+
+/// 「字幕位置」：連續翻譯的字幕是在固定的地方，還是要自己找。
+pub fn subtitle_place_title() -> &'static str {
+    tr!(zh_tw: "字幕位置", zh_cn: "字幕位置", ja: "字幕の位置", en: "Subtitle location")
+}
+
+/// 「固定」或「自動尋找」（[`st_config::Shortcut::find_subtitles`]）。
+pub fn subtitle_place_label(find: bool) -> &'static str {
+    if find {
+        tr!(zh_tw: "自動尋找", zh_cn: "自动查找", ja: "自動検出", en: "Auto-detect")
+    } else {
+        tr!(zh_tw: "固定", zh_cn: "固定", ja: "固定", en: "Fixed")
+    }
+}
+
+/// 選了「自動尋找」時的說明。
+pub fn find_subtitles_note() -> &'static str {
+    tr!(
+        zh_tw: "範圍可以圈大一點，甚至整個螢幕。程式會略過固定不動的介面文字與數字，只翻譯新出現的字幕。開始時已經在畫面上的文字不會翻譯。",
+        zh_cn: "区域可以圈大一点，甚至整个屏幕。程序会略过固定不动的界面文字与数字，只翻译新出现的字幕。开始时已经在画面上的文字不会翻译。",
+        ja: "範囲は大きめに、画面全体でも指定できます。動かないメニューなどの文字や数字は無視し、新しく表示された字幕だけを翻訳します。開始時にすでに表示されている文字は翻訳しません。",
+        en: "The region can be larger, even the whole screen. Interface text and numbers that stay put are skipped, and only newly appearing subtitles are translated. Text already on screen when it starts isn't translated.",
+    )
+}
+
+/// 「字幕位置：固定」（快捷設定裡只顯示、不能改：監看途中改了要下一次開始才生效）。
+pub fn subtitle_place_status(find: bool) -> String {
+    let (title, value) = (subtitle_place_title(), subtitle_place_label(find));
+    tr!(
+        zh_tw: format!("{title}：{value}"),
+        zh_cn: format!("{title}：{value}"),
+        ja: format!("{title}：{value}"),
+        en: format!("{title}: {value}"),
+    )
+}
 
 /// 「連續翻譯」。
 pub fn title() -> &'static str {

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use gpui::{AsyncApp, ClipboardItem, Context, EventEmitter, Image, ImageFormat, Task, WeakEntity};
 use st_config::{
     CaptureRect, DisplayMode, OcrEngine, ReasoningEffort, SendMode, Settings, Shortcut, ShortcutCapture, Translator,
+    same_name,
 };
 use st_i18n::{Lang, tr};
 use st_openrouter::{
@@ -33,7 +34,7 @@ pub use overlay::{Overlay, OverlayAlign, OverlayBlock};
 #[path = "watch.rs"]
 mod watch;
 #[allow(unused_imports)] // 範例不一定用到。
-pub use watch::WatchStatus;
+pub use watch::{NewProjectError, WatchStatus};
 
 /// 保留幾筆歷史（不含目前這筆）。
 const HISTORY_LIMIT: usize = 20;
@@ -213,10 +214,10 @@ pub struct Session {
     image_input: Option<ImageInput>,
     /// 連續翻譯時帶給模型的前文（同一輪先前的原文與譯文）。
     context: Option<String>,
-    /// 這個應用程式的翻譯記憶裡，這一句用得到的部分。
+    /// 這個記憶專案裡，這一句用得到的部分。
     memory: Option<String>,
-    /// 擷取當下在前景的應用程式（執行檔名），用來找它的翻譯記憶。
-    app: Option<String>,
+    /// 擷取當下在前景的應用程式用的記憶專案（[`Settings::memory_project`]）；不用記憶時是 None。
+    project: Option<String>,
     /// 實際擷取到的範圍（實體螢幕像素）。
     capture_rect: Option<ScreenRect>,
     /// 覆蓋原文：送出與接收時的工作資料。
@@ -286,6 +287,22 @@ pub enum AppEvent {
     WatchChanged,
     /// 這一次的覆蓋層該收起來了（底下的畫面變了，或被關掉）。
     OverlayClosed { id: u64 },
+    /// 要求打開「快捷設定」小視窗（字幕與回應視窗的翻譯記憶按鈕）；`page` 是要切到的分類，None＝維持原本的。
+    OpenQuickSettings { page: Option<QuickPage> },
+}
+
+/// 「快捷設定」小視窗的分類。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum QuickPage {
+    #[default]
+    Translate,
+    Display,
+    Subtitle,
+    Memory,
+}
+
+impl QuickPage {
+    pub const ALL: [QuickPage; 4] = [QuickPage::Translate, QuickPage::Display, QuickPage::Subtitle, QuickPage::Memory];
 }
 
 /// 不經過擷取就開始的輸入：送出的圖或辨識文字（兩者擇一）、顯示用的圖、尺寸。
@@ -298,6 +315,8 @@ struct ReusedShot {
     size: Option<(u32, u32)>,
     /// 覆蓋原文：上一次算好的各塊位置與顏色（譯文清空重來），以及當時擷取的範圍。
     overlay: Option<Overlay>,
+    /// 連續翻譯自動送出的一句（[`Session::continuous`]）。
+    continuous: bool,
 }
 
 /// 一次擷取要用的設定。一般快捷鍵用目前的設定，自訂快捷鍵用它的設定集（沒指定的跟隨目前設定）。
@@ -342,11 +361,7 @@ impl CapturePlan {
     /// 自訂快捷鍵。擷取方式只看設定集自己的，不受一般設定的固定範圍影響。
     fn shortcut(s: &Settings, shortcut: &Shortcut) -> Self {
         let model = shortcut.model.as_ref().unwrap_or(&s.model);
-        let display = match shortcut.display.unwrap_or(s.display_mode) {
-            // 連續翻譯還不能搭配覆蓋原文：先用字幕。
-            DisplayMode::Overlay if shortcut.watches() => DisplayMode::Subtitle,
-            display => display,
-        };
+        let display = shortcut.display.unwrap_or(s.display_mode);
         Self {
             shortcut_id: Some(shortcut.id.clone()),
             preset_id: shortcut
@@ -397,6 +412,8 @@ fn fixed_region_hint() -> &'static str {
 enum HotkeyOwner<'a> {
     Main,
     Region,
+    /// 「快捷設定」小視窗。
+    Quick,
     /// 自訂快捷鍵的 id。
     Shortcut(&'a str),
 }
@@ -431,6 +448,8 @@ pub struct AppState {
     pub selecting_region: bool,
     /// 框選擷取快捷鍵註冊失敗的原因。
     pub region_hotkey_error: Option<String>,
+    /// 「快捷設定」快捷鍵註冊失敗的原因。
+    pub quick_hotkey_error: Option<String>,
     /// 自訂快捷鍵沒有註冊成功的原因（`Shortcut::id` → 目前介面語言的說明）；沒有問題的不在裡面。
     pub shortcut_errors: HashMap<String, String>,
     /// 已安裝的 Windows 辨識語言（`refresh_ocr_languages` 載入；設定頁打開「送出內容」時呼叫）。
@@ -449,6 +468,8 @@ pub struct AppState {
     preview_watch: Option<WatchStatus>,
     preview_memory: Vec<st_memory::Profile>,
     preview_memory_error: Option<std::io::Error>,
+    /// 預覽：假裝在前景的應用程式（None＝認不出來）。
+    preview_app: Option<String>,
     save_task: Option<Task<()>>,
     models_task: Option<Task<()>>,
     decision_models_task: Option<Task<()>>,
@@ -478,6 +499,7 @@ impl AppState {
             system_error,
             selecting_region: false,
             region_hotkey_error: None,
+            quick_hotkey_error: None,
             shortcut_errors: HashMap::new(),
             ocr_languages: Vec::new(),
             // 只看檔案在不在，不載入模型。
@@ -496,6 +518,7 @@ impl AppState {
             preview_watch: None,
             preview_memory: Vec::new(),
             preview_memory_error: None,
+            preview_app: None,
             save_task: None,
             models_task: None,
             decision_models_task: None,
@@ -762,6 +785,8 @@ impl AppState {
             screenshot: prev.screenshot.clone(),
             size: prev.screenshot_size,
             overlay: prev.overlay.as_ref().filter(|_| plan.display == DisplayMode::Overlay).map(Overlay::cleared),
+            // 使用者按的重送不是連續翻譯自動送出的。
+            continuous: false,
         };
         plan.preset_id = preset_id.map(str::to_string).unwrap_or_else(|| prev.preset_id.clone());
         let monitor = prev.monitor;
@@ -860,7 +885,7 @@ impl AppState {
             image_input: None,
             context: None,
             memory: None,
-            app: None,
+            project: None,
             capture_rect: None,
             overlay_work: overlay::Work::default(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -910,9 +935,22 @@ impl AppState {
         }
     }
 
+    /// 預覽用：假裝在前景的應用程式（None＝認不出來）。
+    #[doc(hidden)]
+    #[allow(dead_code)]
+    pub fn preview_set_app(&mut self, app: Option<&str>, cx: &mut Context<Self>) {
+        self.preview_app = app.map(str::to_string);
+        cx.notify();
+    }
+
     /// 要求打開設定視窗。
     pub fn open_settings(&mut self, cx: &mut Context<Self>) {
         cx.emit(AppEvent::OpenSettings);
+    }
+
+    /// 要求打開「快捷設定」小視窗並切到 `page`（None＝維持原本的分類）。
+    pub fn open_quick_settings(&mut self, page: Option<QuickPage>, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::OpenQuickSettings { page });
     }
 
     fn begin_session(
@@ -922,11 +960,13 @@ impl AppState {
         reuse: Option<ReusedShot>,
         cx: &mut Context<Self>,
     ) -> u64 {
-        // 重送沿用上次擷取時的應用程式（現在在前景的是回應視窗）；新的擷取看現在是哪一個。
-        let app = match &reuse {
-            Some(_) => self.current.as_ref().and_then(|s| s.app.clone()),
-            None if self.persist => st_platform::foreground_app().map(|app| app.exe_name),
-            None => None,
+        // 重送沿用上次擷取時的記憶專案（現在在前景的是回應視窗）；新的擷取看現在是哪個應用程式。
+        let project = match &reuse {
+            Some(_) => self.current.as_ref().and_then(|s| s.project.clone()),
+            None => {
+                let app = self.foreground_app().map(|app| app.exe_name).unwrap_or_default();
+                self.settings.memory_project(&app).map(str::to_string)
+            }
         };
         if let Some(mut old) = self.current.take() {
             if old.phase.is_busy() {
@@ -950,9 +990,9 @@ impl AppState {
         let id = self.next_id;
         self.next_id += 1;
         let display_mode = plan.display;
-        let (image_input, ocr, screenshot, screenshot_size, overlay, phase) = match reuse {
-            Some(r) => (r.image, r.ocr, r.screenshot, r.size, r.overlay, Phase::Waiting),
-            None => (None, None, None, None, None, Phase::Capturing),
+        let (image_input, ocr, screenshot, screenshot_size, overlay, continuous, phase) = match reuse {
+            Some(r) => (r.image, r.ocr, r.screenshot, r.size, r.overlay, r.continuous, Phase::Waiting),
+            None => (None, None, None, None, None, false, Phase::Capturing),
         };
         let capture_rect = overlay.as_ref().map(|o| o.rect);
         self.current = Some(Session {
@@ -972,13 +1012,13 @@ impl AppState {
             finished_at: None,
             usage: None,
             ocr,
-            continuous: false,
+            continuous,
             overlay,
             shortcut_id: plan.shortcut_id,
             image_input,
             context: None,
             memory: None,
-            app,
+            project,
             capture_rect,
             overlay_work: overlay::Work::default(),
             cancel: Arc::new(AtomicBool::new(false)),
@@ -1344,8 +1384,8 @@ impl AppState {
             .current
             .as_ref()
             .filter(|s| s.id == id && !s.continuous && s.memory.is_none())
-            .and_then(|s| Some((s.app.as_deref()?, s.ocr.as_ref()?)))
-            .and_then(|(app, ocr)| self.recall_for_capture(app, &ocr.text));
+            .and_then(|s| Some((s.project.as_deref()?, s.ocr.as_ref()?)))
+            .and_then(|(project, ocr)| self.recall_for_capture(project, &ocr.text));
         let settings = &self.settings;
         let Some(s) = self.current.as_mut().filter(|s| s.id == id) else { return };
         if recalled.is_some() {
@@ -1574,14 +1614,15 @@ impl AppState {
 
     // ───────────────────────── 設定 ─────────────────────────
 
-    /// 修改設定：立即套用、稍後寫檔。快捷鍵與開機啟動請改用 set_hotkey／set_region_hotkey／set_shortcut_hotkey／
-    /// set_launch_at_startup；新增、刪除自訂快捷鍵用 add_shortcut／remove_shortcut。
+    /// 修改設定：立即套用、稍後寫檔。快捷鍵與開機啟動請改用 set_hotkey／set_region_hotkey／set_quick_hotkey／
+    /// set_shortcut_hotkey／set_launch_at_startup；新增、刪除自訂快捷鍵用 add_shortcut／remove_shortcut。
     pub fn update_settings(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut Settings)) {
         let before = self.settings.clone();
         f(&mut self.settings);
         // 這幾項要經過系統呼叫，不能直接改。
         self.settings.hotkey = before.hotkey.clone();
         self.settings.region_hotkey = before.region_hotkey.clone();
+        self.settings.quick_settings_hotkey = before.quick_settings_hotkey.clone();
         for s in &mut self.settings.shortcuts {
             if let Some(old) = before.shortcut(&s.id) {
                 s.hotkey.clone_from(&old.hotkey);
@@ -1623,8 +1664,10 @@ impl AppState {
             sys.set_tooltip(&tray_tooltip(&self.settings.hotkey));
         }
         // 錄製中所有快捷鍵都暫停著，不能註冊回去；錄完會重新產生訊息。
-        let has_errors =
-            self.hotkey_error.is_some() || self.region_hotkey_error.is_some() || !self.shortcut_errors.is_empty();
+        let has_errors = self.hotkey_error.is_some()
+            || self.region_hotkey_error.is_some()
+            || self.quick_hotkey_error.is_some()
+            || !self.shortcut_errors.is_empty();
         if !self.recording_hotkey && has_errors {
             self.register_saved_hotkey();
         }
@@ -1649,9 +1692,10 @@ impl AppState {
                 if let Some(sys) = self.system.as_ref() {
                     sys.set_tooltip(&tray_tooltip(&self.settings.hotkey));
                 }
-                // 錄製期間框選的快捷鍵也暫停了，要註冊回去。
+                // 錄製期間另外兩個內建快捷鍵也暫停了，要註冊回去。
                 if was_recording {
                     self.register_saved_region_hotkey();
+                    self.register_saved_quick_hotkey();
                 }
                 self.register_saved_shortcuts();
                 self.schedule_save(cx);
@@ -1691,12 +1735,52 @@ impl AppState {
             Ok(()) => {
                 self.settings.region_hotkey = parsed.map(|h| h.to_string()).unwrap_or_default();
                 self.region_hotkey_error = None;
-                // 錄製期間主快捷鍵也暫停了，要註冊回去。
+                // 錄製期間另外兩個內建快捷鍵也暫停了，要註冊回去。
                 if was_recording {
-                    self.hotkey_error = match self.settings.hotkey.parse::<Hotkey>() {
-                        Ok(hk) => self.register_main(hk).err(),
-                        Err(e) => Some(e.to_string()),
-                    };
+                    self.register_saved_main_hotkey();
+                    self.register_saved_quick_hotkey();
+                }
+                self.register_saved_shortcuts();
+                self.schedule_save(cx);
+                cx.emit(AppEvent::SettingsChanged);
+                cx.notify();
+                Ok(())
+            }
+            Err(e) => {
+                self.register_saved_hotkey();
+                cx.notify();
+                Err(e)
+            }
+        }
+    }
+
+    /// 設定並註冊「快捷設定」的快捷鍵；空字串＝不使用。成功時寫入設定；失敗時回傳原因，舊的保持有效。
+    pub fn set_quick_hotkey(&mut self, text: &str, cx: &mut Context<Self>) -> Result<(), String> {
+        let text = text.trim();
+        let parsed: Option<Hotkey> = if text.is_empty() {
+            None
+        } else {
+            Some(text.parse().map_err(|e: st_platform::PlatformError| e.to_string())?)
+        };
+        let result = match parsed {
+            Some(hk) => match hotkey_conflict(&self.settings, hk, HotkeyOwner::Quick) {
+                Some(message) => Err(message),
+                None => self.register_quick(parsed),
+            },
+            None => self.register_quick(None),
+        };
+        let was_recording = std::mem::take(&mut self.recording_hotkey);
+        if was_recording {
+            cx.emit(AppEvent::HotkeyRecording { active: false });
+        }
+        match result {
+            Ok(()) => {
+                self.settings.quick_settings_hotkey = parsed.map(|h| h.to_string()).unwrap_or_default();
+                self.quick_hotkey_error = None;
+                // 錄製期間另外兩個內建快捷鍵也暫停了，要註冊回去。
+                if was_recording {
+                    self.register_saved_main_hotkey();
+                    self.register_saved_region_hotkey();
                 }
                 self.register_saved_shortcuts();
                 self.schedule_save(cx);
@@ -1807,6 +1891,14 @@ impl AppState {
         }
     }
 
+    fn register_quick(&self, hotkey: Option<Hotkey>) -> Result<(), String> {
+        match self.system.as_ref() {
+            Some(sys) => sys.set_quick_hotkey(hotkey).map_err(|e| e.to_string()),
+            None if hotkey.is_none() => Ok(()),
+            None => Err(self.no_service()),
+        }
+    }
+
     fn no_service(&self) -> String {
         self.system_error.clone().unwrap_or_else(|| {
             tr!(
@@ -1825,6 +1917,7 @@ impl AppState {
         if let Some(sys) = self.system.as_ref() {
             sys.clear_hotkey();
             let _ = sys.set_region_hotkey(None);
+            let _ = sys.set_quick_hotkey(None);
             sys.set_custom_hotkeys(&[]);
         }
         self.recording_hotkey = true;
@@ -2148,13 +2241,21 @@ impl AppState {
     /// 啟動時註冊設定裡的所有快捷鍵（整合層呼叫）；錄製結束或失敗時也用它還原。
     pub fn register_saved_hotkey(&mut self) {
         let Some(sys) = self.system.as_ref() else { return };
+        sys.set_tooltip(&tray_tooltip(&self.settings.hotkey));
+        self.register_saved_main_hotkey();
+        self.register_saved_region_hotkey();
+        self.register_saved_quick_hotkey();
+        self.register_saved_shortcuts();
+    }
+
+    fn register_saved_main_hotkey(&mut self) {
+        if self.system.is_none() {
+            return;
+        }
         self.hotkey_error = match self.settings.hotkey.parse::<Hotkey>() {
-            Ok(hk) => sys.set_hotkey(hk).err().map(|e| e.to_string()),
+            Ok(hk) => self.register_main(hk).err(),
             Err(e) => Some(e.to_string()),
         };
-        sys.set_tooltip(&tray_tooltip(&self.settings.hotkey));
-        self.register_saved_region_hotkey();
-        self.register_saved_shortcuts();
     }
 
     /// 把自訂快捷鍵註冊成設定裡的那一組，並更新 `shortcut_errors`。要在兩個內建快捷鍵註冊之後呼叫。
@@ -2189,17 +2290,41 @@ impl AppState {
             match text.parse::<Hotkey>() {
                 Ok(hk) if self.settings.hotkey.parse::<Hotkey>() == Ok(hk) => {
                     let _ = self.register_region(None);
-                    Some(
-                        tr!(
-                            zh_tw: "與「螢幕擷取」重複，未註冊",
-                            zh_cn: "与“屏幕截取”重复，未注册",
-                            ja: "「画面キャプチャ」と重複しているため、登録されていません",
-                            en: "Not registered: already used by Screen capture",
-                        )
-                        .to_string(),
-                    )
+                    Some(duplicate_not_registered(HotkeyOwner::Main))
                 }
                 Ok(hk) => self.register_region(Some(hk)).err(),
+                Err(e) => Some(e.to_string()),
+            }
+        };
+    }
+
+    /// 「快捷設定」的快捷鍵。設定檔被手動改成和另外兩個內建的相同時不註冊（內建的依序優先）。
+    fn register_saved_quick_hotkey(&mut self) {
+        if self.system.is_none() {
+            return;
+        }
+        let text = self.settings.quick_settings_hotkey.trim().to_string();
+        self.quick_hotkey_error = if text.is_empty() {
+            self.register_quick(None).err()
+        } else {
+            match text.parse::<Hotkey>() {
+                Ok(hk) => {
+                    let same = |t: &str| t.parse::<Hotkey>() == Ok(hk);
+                    let taken = if same(&self.settings.hotkey) {
+                        Some(HotkeyOwner::Main)
+                    } else if same(&self.settings.region_hotkey) {
+                        Some(HotkeyOwner::Region)
+                    } else {
+                        None
+                    };
+                    match taken {
+                        Some(owner) => {
+                            let _ = self.register_quick(None);
+                            Some(duplicate_not_registered(owner))
+                        }
+                        None => self.register_quick(Some(hk)).err(),
+                    }
+                }
                 Err(e) => Some(e.to_string()),
             }
         };
@@ -2279,30 +2404,47 @@ fn translate_blocks(
     Ok((text, provider))
 }
 
+/// 內建快捷鍵的名稱（和設定頁的群組名稱相同）。
+fn builtin_name(owner: HotkeyOwner) -> &'static str {
+    match owner {
+        HotkeyOwner::Main => tr!(zh_tw: "螢幕擷取", zh_cn: "屏幕截取", ja: "画面キャプチャ", en: "Screen capture"),
+        HotkeyOwner::Region => tr!(zh_tw: "範圍擷取", zh_cn: "区域截取", ja: "範囲キャプチャ", en: "Region capture"),
+        HotkeyOwner::Quick | HotkeyOwner::Shortcut(_) => quick_settings_name(),
+    }
+}
+
+/// 「快捷設定」（小視窗、系統匣選單、設定頁的群組）。
+pub fn quick_settings_name() -> &'static str {
+    tr!(zh_tw: "快捷設定", zh_cn: "快捷设置", ja: "クイック設定", en: "Quick settings")
+}
+
+/// 設定檔裡的內建快捷鍵和前面的另一個內建快捷鍵相同，沒有註冊。
+fn duplicate_not_registered(owner: HotkeyOwner) -> String {
+    let name = builtin_name(owner);
+    tr!(
+        zh_tw: format!("與「{name}」重複，未註冊"),
+        zh_cn: format!("与“{name}”重复，未注册"),
+        ja: format!("「{name}」と重複しているため、登録されていません"),
+        en: format!("Not registered: already used by {name}"),
+    )
+}
+
 /// `hotkey` 已經給別的用途用了 → 說明是誰（目前介面語言）。`owner` 是要用它的那個，不和自己比。
 fn hotkey_conflict(s: &Settings, hotkey: Hotkey, owner: HotkeyOwner) -> Option<String> {
     let same = |text: &str| text.parse::<Hotkey>() == Ok(hotkey);
-    if owner != HotkeyOwner::Main && same(&s.hotkey) {
-        return Some(
-            tr!(
-                zh_tw: "與「螢幕擷取」的快捷鍵重複",
-                zh_cn: "与“屏幕截取”的快捷键重复",
-                ja: "「画面キャプチャ」のショートカットと重複しています",
-                en: "Already used by Screen capture",
-            )
-            .to_string(),
-        );
-    }
-    if owner != HotkeyOwner::Region && same(&s.region_hotkey) {
-        return Some(
-            tr!(
-                zh_tw: "與「範圍擷取」的快捷鍵重複",
-                zh_cn: "与“区域截取”的快捷键重复",
-                ja: "「範囲キャプチャ」のショートカットと重複しています",
-                en: "Already used by Region capture",
-            )
-            .to_string(),
-        );
+    let builtins = [
+        (HotkeyOwner::Main, &s.hotkey),
+        (HotkeyOwner::Region, &s.region_hotkey),
+        (HotkeyOwner::Quick, &s.quick_settings_hotkey),
+    ];
+    if let Some((other, _)) = builtins.into_iter().find(|(other, text)| *other != owner && same(text)) {
+        let name = builtin_name(other);
+        return Some(tr!(
+            zh_tw: format!("與「{name}」的快捷鍵重複"),
+            zh_cn: format!("与“{name}”的快捷键重复"),
+            ja: format!("「{name}」のショートカットと重複しています"),
+            en: format!("Already used by {name}"),
+        ));
     }
     let other = s.shortcuts.iter().find(|c| owner != HotkeyOwner::Shortcut(&c.id) && same(&c.hotkey))?;
     let name = other.display_name();
@@ -2323,7 +2465,9 @@ fn shortcut_bindings(s: &Settings) -> Vec<(String, Result<Hotkey, String>)> {
         .filter(|c| !c.hotkey.trim().is_empty())
         .map(|c| {
             let binding = c.hotkey.parse::<Hotkey>().map_err(|e| e.to_string()).and_then(|hk| {
-                let builtin = [&s.hotkey, &s.region_hotkey].iter().any(|t| t.parse::<Hotkey>() == Ok(hk));
+                let builtin = [&s.hotkey, &s.region_hotkey, &s.quick_settings_hotkey]
+                    .iter()
+                    .any(|t| t.parse::<Hotkey>() == Ok(hk));
                 if builtin || seen.contains(&hk) {
                     return Err(hotkey_conflict(s, hk, HotkeyOwner::Shortcut(&c.id)).unwrap_or_default());
                 }
@@ -2433,8 +2577,9 @@ fn max_tokens_for(effort: Option<&str>) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::{
-        CaptureArea, CapturePlan, DecisionMsg, HotkeyOwner, ModelsState, OcrCandidate, decision_options, find_model,
-        hotkey_conflict, max_tokens_for, read_answer, resolve_effort, same_text, sends_text, shortcut_bindings,
+        CaptureArea, CapturePlan, DecisionMsg, HotkeyOwner, ModelsState, OcrCandidate, decision_options,
+        duplicate_not_registered, find_model, hotkey_conflict, max_tokens_for, read_answer, resolve_effort, same_text,
+        sends_text, shortcut_bindings,
         Translator, needs_api_key, translators_support,
     };
     use st_config::{CaptureRect, DisplayMode, ReasoningEffort, SendMode, Settings, Shortcut, ShortcutCapture};
@@ -2561,6 +2706,23 @@ mod tests {
     }
 
     #[test]
+    fn continuous_translation_keeps_the_overlay_display() {
+        let s = Settings { display_mode: DisplayMode::Overlay, ..Settings::default() };
+        let mut c = Shortcut {
+            capture: ShortcutCapture::Fixed,
+            fixed_region: Some(OTHER_RECT),
+            continuous: true,
+            send: Some(SendMode::Image),
+            ..shortcut("a", "F9")
+        };
+        // 連續翻譯也能即時蓋字：跟著一般設定的覆蓋原文，送出的一律是文字。
+        let plan = CapturePlan::shortcut(&s, &c);
+        assert_eq!((plan.send, plan.display), (SendMode::Text, DisplayMode::Overlay));
+        c.display = Some(DisplayMode::Subtitle);
+        assert_eq!(CapturePlan::shortcut(&s, &c).display, DisplayMode::Subtitle);
+    }
+
+    #[test]
     fn fixed_region_is_picked_first_when_asked_or_missing() {
         let mut s = Settings::default();
         let mut c = Shortcut {
@@ -2610,6 +2772,46 @@ mod tests {
         assert_eq!(conflict("Ctrl+Alt+Q", HotkeyOwner::Shortcut("日文遊戲")), None);
         assert_eq!(conflict("Ctrl+Shift+Space", HotkeyOwner::Main), None);
         assert_eq!(conflict("F9", HotkeyOwner::Shortcut("b")), None);
+    }
+
+    #[test]
+    fn quick_settings_hotkey_conflicts_with_every_other_hotkey() {
+        let s = Settings {
+            hotkey: "Ctrl+Shift+Space".into(),
+            region_hotkey: "Ctrl+Alt+Space".into(),
+            quick_settings_hotkey: "Ctrl+Alt+Shift+Space".into(),
+            shortcuts: vec![shortcut("日文遊戲", "Ctrl+Alt+Q")],
+            ..Settings::default()
+        };
+        let conflict = |key: &str, owner: HotkeyOwner| {
+            st_i18n::scoped(st_i18n::Lang::ZhTw, || hotkey_conflict(&s, key.parse().unwrap(), owner))
+        };
+        // 另外兩個內建的、自訂快捷鍵都不能用「快捷設定」的鍵，反過來也一樣。
+        for owner in [HotkeyOwner::Main, HotkeyOwner::Region, HotkeyOwner::Shortcut("日文遊戲")] {
+            assert_eq!(conflict("Shift+Alt+Ctrl+Space", owner).as_deref(), Some("與「快捷設定」的快捷鍵重複"));
+        }
+        assert_eq!(conflict("Ctrl+Shift+Space", HotkeyOwner::Quick).as_deref(), Some("與「螢幕擷取」的快捷鍵重複"));
+        assert_eq!(conflict("Ctrl+Alt+Space", HotkeyOwner::Quick).as_deref(), Some("與「範圍擷取」的快捷鍵重複"));
+        assert!(conflict("Ctrl+Alt+Q", HotkeyOwner::Quick).unwrap().contains("日文遊戲"));
+        assert_eq!(conflict("Ctrl+Alt+Shift+Space", HotkeyOwner::Quick), None);
+        // 清掉之後同一個組合可以給別人用。
+        let cleared = Settings { quick_settings_hotkey: String::new(), ..s.clone() };
+        let free = hotkey_conflict(&cleared, "Ctrl+Alt+Shift+Space".parse().unwrap(), HotkeyOwner::Main);
+        assert_eq!(free, None);
+        // 自訂快捷鍵的清單也把它當內建的。
+        let taken = Settings { shortcuts: vec![shortcut("x", "Ctrl+Alt+Shift+Space")], ..s };
+        assert!(shortcut_bindings(&taken)[0].1.is_err());
+    }
+
+    #[test]
+    fn duplicate_builtins_from_a_hand_edited_file_are_explained() {
+        st_i18n::scoped(st_i18n::Lang::ZhTw, || {
+            assert_eq!(duplicate_not_registered(HotkeyOwner::Main), "與「螢幕擷取」重複，未註冊");
+            assert_eq!(duplicate_not_registered(HotkeyOwner::Region), "與「範圍擷取」重複，未註冊");
+        });
+        st_i18n::scoped(st_i18n::Lang::En, || {
+            assert_eq!(duplicate_not_registered(HotkeyOwner::Main), "Not registered: already used by Screen capture");
+        });
     }
 
     #[test]

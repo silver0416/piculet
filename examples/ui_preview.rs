@@ -14,10 +14,10 @@
 //!     [--no-focus] [--models loading|failed] [--target-language 名稱]
 //!     [--watch waiting|first|active|next|paused|failed|demo] [--watch-in subtitle|window] [--watch-app 執行檔名]
 //!     [--memory none|list|terms|characters|summary[-locked]|confirm|add|edit[:N]|invalid|search:文字|unsaved[-list|-summary]]
-//!     [--memory-app 執行檔名]
-//!     [--no-auto-memory]
+//!     [--memory-app 執行檔名] [--memory new-project[:名稱]]
+//!     [--no-auto-memory] [--quick translate|display|subtitle|memory] [--quick-app 執行檔名] [--no-app] [--bindings]
 //!     [--display window|subtitle|overlay] [--shortcut-display window|subtitle|overlay] [--shortcut-continuous]
-//!     [--overlay recognizing|waiting|translating|done|original|missing|failed|key|cancelled|nothing|demo]
+//!     [--overlay recognizing|waiting|translating|done|original|missing|failed|key|cancelled|nothing|demo|live]
 //!     [--overlay-scene menu|dialog|poster] [--overlay-at X,Y] [--overlay-image PNG] [--overlay-blocks TXT] [--no-backdrop]
 //! ```
 //!
@@ -70,6 +70,16 @@
 //! `invalid`（不能存）、`search:文字`、`summary-locked`（情境摘要鎖定）、`unsaved`／`unsaved-list`／
 //! `unsaved-summary`（寫不進磁碟；按「重試」會成功）。編輯、鎖定、刪除都會作用，只是不存檔。
 //! `--no-auto-memory`：關閉自動記憶。
+//! `--memory new-project`：記憶頁打開「新增專案」的欄位；`new-project:名稱` 再填入名稱並按「建立」（填現有的名稱看錯誤）。
+//! `--bindings`：多一個自己取名的記憶專案「潮待ち岬シリーズ」，`Lighthouse.exe` 與 `Tidewait.exe` 對照到它
+//! （記憶頁的清單看得到「應用程式：…」）。
+//!
+//! 快捷設定：`--quick 分類` 只開「快捷設定」小視窗（不開其他視窗；沒有標題，拍圖時找沒有標題的視窗），停在那個分類。
+//! `--quick-app 執行檔名`：假裝在前景的應用程式（預設 `Lighthouse.exe`）；`--no-app`：認不出應用程式。
+//! `--quick-end`：開好之後捲到最下面（看超過高度上限的部分）。
+//! `--quick-wm`：改由正式程式的 `WindowManager` 開（位置、不搶焦點、高度跟著內容都和正式程式一樣），看擺放的位置。
+//! 加 `--watch 狀態`：連續翻譯進行中的樣子（第 0 個自訂快捷鍵，`--watch-app` 預設跟著 `--quick-app`）。
+//! 「開啟完整設定」「新增專案…」「編輯內容」在這裡只會印出要求，不會開設定視窗。
 //!
 //! 連續翻譯：`--watch 狀態` 假裝第 0 個自訂快捷鍵正在監看（也會打開 `--shortcuts`，那一個有「連續翻譯中」與停止），
 //! 蓋過場景。`--watch-in window`：顯示在回應視窗（預設是字幕）。按「停止」沒有作用：沒有真的在監看。
@@ -84,6 +94,8 @@
 //! - `recognizing`：還在辨識（工具列在螢幕右下角）。`waiting`：一塊都還沒譯好。`translating`：譯好三分之一。
 //!   `done`：完成。`original`：切到看原文。`missing`：完成，但有一塊沒譯到。`failed`：譯到一半失敗。
 //!   `key`：沒有金鑰。`cancelled`：譯到一半取消。`nothing`：沒有辨識到文字（改用回應視窗）。`demo`：整個流程一直重播。
+//!   `live`：連續翻譯的即時蓋字（`run_live_overlay`）：一句接一句，平常沒有工具列，失敗的那一句才出現。
+//!   加 `--follow TXT` 停在檔案寫的那一步（`live_step`）。
 //! - `--overlay-scene`：哪一個假畫面（預設 `menu`；英文介面是 `dialog`，原文才不會本來就是英文）。
 //!   `--overlay-at X,Y`：放在哪裡（實體螢幕像素，預設 200,160）。`--overlay-image PNG`：底圖（1280×720）；
 //!   沒給就用各塊的底色與原文大概畫一下。`--no-backdrop`：不墊底圖，覆蓋層就是程式的第一個視窗（和背景啟動時一樣）。
@@ -91,7 +103,9 @@
 //! - 「重試」會**真的**擷取螢幕，自查時不要按。視窗排除在螢幕擷取之外，要截圖時設環境變數 `PICULET_ALLOW_CAPTURE=1`。
 //!
 //! 顯示方式：`--display` 是一般設定的（預設字幕），`--shortcut-display` 是第 0 個自訂快捷鍵的（也會打開 `--shortcuts`；
-//! 加 `--shortcut-continuous` 打開它的「連續翻譯」，看兩個衝突時的樣子：`--page hotkey --shortcut-open 0:display`）。
+//! 加 `--shortcut-continuous` 打開它的「連續翻譯」：`--page hotkey --shortcut-open 0`）。
+//! `--find-subtitles`：第 0 個自訂快捷鍵的「字幕位置」是「自動尋找」（說明文字、快捷設定裡的「字幕位置」）。
+//! `--watch-in overlay`：連續翻譯用覆蓋原文顯示（只影響設定與快捷設定的樣子；蓋字本身看 `--overlay live`）。
 //!
 //! `--anchor`：設定裡放一個假的字幕自訂位置（字幕頁的「位置」是「自訂」）。
 //! `--page model --model <id>`：看「推理強度」哪些選項停用（見 `fake_models`）。
@@ -146,6 +160,8 @@ mod ui;
 #[path = "../src/windows.rs"]
 mod windows;
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -166,7 +182,7 @@ use state::{
     AppEvent, AppState, KeyCheck, ModelsState, OcrCandidate, OcrChoice, OcrInfo, OcrInstall, Overlay, OverlayAlign,
     OverlayBlock, PaddleState, Phase, WatchStatus,
 };
-use ui::{ResponseView, SettingsView, SubtitleEvent, SubtitleView, ViewEvent};
+use ui::{QUICK_W, QuickEvent, QuickSettingsView, ResponseView, SettingsView, SubtitleEvent, SubtitleView, ViewEvent};
 
 /// 假的回應：畫面上那份文件（[`OCR_EN`]、[`OCR_JA`]）的譯文，目前介面語言。
 fn sample() -> &'static str {
@@ -837,6 +853,8 @@ fn main() {
                             | "--watch-app"
                             | "--memory"
                             | "--memory-app"
+                            | "--quick"
+                            | "--quick-app"
                             | "--display"
                             | "--shortcut-display"
                             | "--overlay"
@@ -853,6 +871,13 @@ fn main() {
         if args.iter().any(|a| a == "--showcase") { "Tidewait.exe" } else { "Lighthouse.exe" }.into()
     });
     let no_auto_memory = args.iter().any(|a| a == "--no-auto-memory");
+    let quick = arg_value(&args, "--quick");
+    let quick_app = if args.iter().any(|a| a == "--no-app") {
+        None
+    } else {
+        Some(arg_value(&args, "--quick-app").unwrap_or_else(|| "Lighthouse.exe".into()))
+    };
+    let bindings = args.iter().any(|a| a == "--bindings");
     let page = arg_value(&args, "--page").or_else(|| memory.is_some().then(|| "memory".into()));
     let model = arg_value(&args, "--model");
     let font = arg_value(&args, "--font");
@@ -885,9 +910,10 @@ fn main() {
     let models = arg_value(&args, "--models");
     let target_language = arg_value(&args, "--target-language");
     let watch = arg_value(&args, "--watch");
-    let watch_app = arg_value(&args, "--watch-app");
+    let watch_app = arg_value(&args, "--watch-app").or_else(|| quick.as_ref().and(quick_app.clone()));
     let watch_in = match arg_value(&args, "--watch-in").as_deref() {
         Some("window") => DisplayMode::Window,
+        Some("overlay") => DisplayMode::Overlay,
         _ => DisplayMode::Subtitle,
     };
     let mode_arg = |name: &str| match arg_value(&args, name)?.as_str() {
@@ -1026,6 +1052,9 @@ fn main() {
             shortcut.continuous = args.iter().any(|a| a == "--shortcut-continuous");
             shortcut.display = shortcut_display;
         }
+        if args.iter().any(|a| a == "--find-subtitles") && let Some(shortcut) = settings.shortcuts.first_mut() {
+            shortcut.find_subtitles = true;
+        }
         if styled {
             let sub = &mut settings.subtitle;
             sub.font_weight = 700;
@@ -1117,12 +1146,56 @@ fn main() {
             if preview.scene.is_empty() {
                 preview.scene = if st_i18n::current() == Lang::En { "dialog" } else { "menu" }.into();
             }
+            if kind == "live" {
+                return run_live_overlay(cx, state, preview);
+            }
             return run_overlay(cx, state, kind, preview);
         }
 
         if memory.as_deref() != Some("none") {
-            let profiles = if showcase { vec![showcase_memory()] } else { fake_memory() };
+            let mut profiles = if showcase { vec![showcase_memory()] } else { fake_memory() };
+            if bindings {
+                profiles.push(shared_memory());
+            }
             state.update(cx, |s, cx| s.preview_set_memory(profiles, cx));
+        }
+        if bindings {
+            state.update(cx, |s, _| {
+                s.settings.bind_memory("Lighthouse.exe", SHARED_PROJECT);
+                s.settings.bind_memory("Tidewait.exe", SHARED_PROJECT);
+            });
+        }
+        state.update(cx, |s, cx| s.preview_set_app(quick_app.as_deref(), cx));
+
+        if let Some(page) = quick {
+            if let Some(kind) = &watch {
+                run_watch(cx, state.clone(), kind, watch_in, watch_app.clone());
+            }
+            if args.iter().any(|a| a == "--quick-wm") {
+                let page = match page.as_str() {
+                    "display" => state::QuickPage::Display,
+                    "subtitle" => state::QuickPage::Subtitle,
+                    "memory" => state::QuickPage::Memory,
+                    _ => state::QuickPage::Translate,
+                };
+                let windows = windows::WindowManager::new(state.clone(), cx);
+                windows.update(cx, |wm, cx| wm.show_quick_settings(Some(page), cx));
+                // 收起來時結束預覽（沒有其他視窗）。
+                cx.spawn(async move |cx: &mut AsyncApp| {
+                    loop {
+                        sleep(cx, 500).await;
+                        if windows.update(cx, |wm, _| wm.quick_settings_visible()).unwrap_or(false) {
+                            continue;
+                        }
+                        cx.update(|cx| cx.quit()).ok();
+                        break;
+                    }
+                })
+                .detach();
+                return;
+            }
+            let to_end = args.iter().any(|a| a == "--quick-end");
+            return open_quick(cx, state, &page, to_end);
         }
 
         let settings_window = open_settings(cx, state.clone(), page.clone(), settings_size, focus);
@@ -1233,14 +1306,7 @@ fn main() {
         if let Some(path) = follow_path {
             let mode = watch.is_some().then_some(watch_in);
             if let Some(mode) = mode {
-                let status = WatchStatus {
-                    shortcut_id: "shortcut-0".into(),
-                    display_mode: mode,
-                    monitor: None,
-                    app: watch_app,
-                    paused: None,
-                    lines: 0,
-                };
+                let status = watch_status(&state, mode, watch_app, cx);
                 state.update(cx, |s, cx| s.preview_set_watch(Some(status), cx));
             }
             return follow(cx, path, move |step, cx| follow_step(&state, mode, step, cx));
@@ -1652,6 +1718,110 @@ fn run_overlay(cx: &mut App, state: Entity<AppState>, kind: String, preview: Ove
     .detach();
 }
 
+/// `--overlay live`：連續翻譯用覆蓋原文顯示。假裝第 0 個自訂快捷鍵正在監看，每一句是一筆連續翻譯送出的；
+/// 視窗由正式程式的 [`WindowManager`] 開：平常沒有工具列，失敗的那一句才出現，下一句成功就收起來，停止時全部收掉。
+/// 換句、補完與字幕消失時蓋什麼由 `AppState::shown_overlay` 決定（單元測試涵蓋），這裡只看畫出來的樣子。
+/// 沒給 `--follow` 就一直重播：第一句、第二句、失敗的第三句、第四句、停止。
+fn run_live_overlay(cx: &mut App, state: Entity<AppState>, preview: OverlayPreview) {
+    let (width, height, blocks) = preview.blocks.unwrap_or_else(|| (1280, 720, fake_blocks(&preview.scene)));
+    let rect = ScreenRect { x: preview.at.0, y: preview.at.1, width, height };
+    if preview.backdrop {
+        open_backdrop(cx, rect, Backdrop { margin: 120, image: preview.image, blocks: blocks.clone() });
+    }
+    let windows = windows::WindowManager::new(state.clone(), cx);
+    let live = Rc::new(LiveScene { state, rect, blocks, line: Cell::new(0) });
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        // 等底圖先置頂，覆蓋層才會疊在它上面。
+        sleep(cx, 300).await;
+        if let Some(path) = preview.follow.clone() {
+            let live = live.clone();
+            cx.update(|cx| follow(cx, path, move |step, cx| live.step(step, cx))).ok();
+            let _windows = windows;
+            std::future::pending::<()>().await;
+        }
+        let steps: [(&str, u64); 9] = [
+            ("line 1 waiting", 600),
+            ("line 1 done", 2200),
+            ("line 2 waiting", 700),
+            ("line 2 done", 2200),
+            ("line 3 waiting", 600),
+            ("line 3 failed", 2400),
+            ("line 4 waiting", 600),
+            ("line 4 done", 2200),
+            ("stop", 1200),
+        ];
+        loop {
+            for (step, wait) in steps {
+                if cx.update(|cx| live.step(step, cx)).is_err() {
+                    return;
+                }
+                sleep(cx, wait).await;
+            }
+            live.line.set(0);
+        }
+    })
+    .detach();
+}
+
+/// `--overlay live` 的假監看。
+struct LiveScene {
+    state: Entity<AppState>,
+    rect: ScreenRect,
+    blocks: Vec<OverlayBlock>,
+    /// 畫面上是第幾句（0＝還沒開始或已經停止）。
+    line: Cell<u64>,
+}
+
+impl LiveScene {
+    /// 一步，用空白分開：
+    /// - `line 第幾句 waiting|done|failed`：換句時開新的一筆（像正式流程一樣通知視窗管理），不然只換狀態。
+    ///   `waiting` 一塊都還沒譯好（什麼都不蓋），`done` 全部譯好，`failed` 這一句失敗（工具列出現）。
+    /// - `stop`：停止連續翻譯。
+    fn step(&self, step: &str, cx: &mut App) {
+        let state = &self.state;
+        match step.split_whitespace().collect::<Vec<_>>()[..] {
+            ["line", line, phase] => {
+                let line = line.parse::<u64>().unwrap_or(1);
+                if self.line.get() == 0 {
+                    let status = watch_status(state, DisplayMode::Overlay, None, cx);
+                    state.update(cx, |s, cx| s.preview_set_watch(Some(status), cx));
+                }
+                if self.line.replace(line) != line {
+                    new_session(state, &preset("translate"), Phase::Waiting, "", false, cx);
+                    let rect = self.rect;
+                    state.update(cx, |s, cx| {
+                        if let Some(current) = s.current.as_mut() {
+                            current.continuous = true;
+                            current.display_mode = DisplayMode::Overlay;
+                            current.monitor = st_platform::monitor_from_rect(rect);
+                            let id = current.id;
+                            cx.emit(AppEvent::SessionStarted { id, display_mode: DisplayMode::Overlay });
+                        }
+                    });
+                    set_watch(state, DisplayMode::Overlay, line, false, cx);
+                }
+                let done = phase == "done";
+                let blocks = self.blocks.iter().map(|b| OverlayBlock {
+                    translation: b.translation.clone().filter(|_| done),
+                    ..b.clone()
+                });
+                let overlay = Overlay { rect: self.rect, blocks: blocks.collect(), showing_original: false };
+                state.update(cx, |s, cx| set_overlay(s, Some(overlay), cx));
+                match phase {
+                    "done" => finish_overlay_session(state, Phase::Done, cx),
+                    "failed" => finish_overlay_session(state, Phase::Failed(network_error()), cx),
+                    _ => set_phase(state, Phase::Waiting, cx),
+                }
+            }
+            ["stop"] => {
+                self.line.set(0);
+                state.update(cx, |s, cx| s.preview_set_watch(None, cx));
+            }
+            _ => eprintln!("--follow：看不懂這一步：{step}"),
+        }
+    }
+}
+
 /// 放一筆假的覆蓋原文，並像正式流程一樣通知視窗管理。
 fn start_overlay_session(
     state: &Entity<AppState>,
@@ -1943,6 +2113,72 @@ fn native_hwnd(window: &Window) -> Option<isize> {
         RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
         _ => None,
     }
+}
+
+/// 自己取名、給好幾個應用程式共用的記憶專案（`--bindings`）。
+const SHARED_PROJECT: &str = "潮待ち岬シリーズ";
+
+fn shared_memory() -> Profile {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mut profile = Profile::new(SHARED_PROJECT);
+    profile.updated_at = now - 60 * 30;
+    profile.terms = vec![Term {
+        source: "潮待ち岬".into(),
+        target: tr!(zh_tw: "待潮岬", zh_cn: "待潮岬", ja: "潮待ち岬", en: "Tidewait Cape").into(),
+        locked: true,
+        last_seen: now,
+        ..Term::default()
+    }];
+    profile
+}
+
+/// 「快捷設定」小視窗（`--quick`）：和正式程式一樣是不搶焦點的置頂小視窗，高度跟著內容。
+fn open_quick(cx: &mut App, state: Entity<AppState>, page: &str, to_end: bool) {
+    let page = page.to_string();
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds_at(cx, 120., 80., QUICK_W, 320.))),
+        titlebar: None,
+        focus: false,
+        kind: WindowKind::PopUp,
+        is_movable: false,
+        is_resizable: false,
+        is_minimizable: false,
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    cx.open_window(options, |window, cx| {
+        let handle = window.window_handle();
+        // 和正式程式一樣等這次更新結束才做原生操作（見 src/windows.rs 的 `native`）。
+        if let Some(hwnd) = native_hwnd(window) {
+            cx.foreground_executor().spawn(async move { st_platform::set_borderless_popup(hwnd) }).detach();
+        }
+        window.on_window_should_close(cx, |_, cx| {
+            cx.quit();
+            true
+        });
+        let view = cx.new(|cx| QuickSettingsView::new(state, window, cx));
+        view.update(cx, |v, cx| v.preview_page(&page, cx));
+        if to_end {
+            let view = view.clone();
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                sleep(cx, 800).await;
+                view.update(cx, |v, cx| v.preview_scroll_to_end(cx)).ok();
+            })
+            .detach();
+        }
+        cx.subscribe(&view, move |_, ev: &QuickEvent, cx| match ev {
+            QuickEvent::DesiredHeight(h) => {
+                let h = *h;
+                eprintln!("快捷設定 DesiredHeight {h:.0}");
+                handle.update(cx, |_, window, _| window.resize(size(px(QUICK_W), px(h)))).ok();
+            }
+            QuickEvent::Close => eprintln!("快捷設定 Close"),
+            QuickEvent::DragStarted => eprintln!("快捷設定 DragStarted"),
+        })
+        .detach();
+        view
+    })
+    .ok();
 }
 
 fn open_subtitle(
@@ -2331,16 +2567,41 @@ fn paused_reason() -> String {
 }
 
 fn set_watch(state: &Entity<AppState>, display_mode: DisplayMode, lines: u64, paused: bool, cx: &mut App) {
-    let app = state.read(cx).watching().and_then(|w| w.app.clone());
+    let (app, project) = state.read(cx).watching().map(|w| (w.app.clone(), w.project.clone())).unwrap_or_default();
+    let find_subtitles = finds_subtitles(state, cx);
     let status = WatchStatus {
         shortcut_id: "shortcut-0".into(),
         display_mode,
         monitor: None,
         app,
+        project,
         paused: paused.then(paused_reason),
         lines,
+        find_subtitles,
     };
     state.update(cx, |s, cx| s.preview_set_watch(Some(status), cx));
+}
+
+/// 開始監看時的狀態：`app` 是開始時在前景的應用程式，記憶專案照設定的規則決定（和正式程式一樣）。
+fn watch_status(state: &Entity<AppState>, display_mode: DisplayMode, app: Option<String>, cx: &App) -> WatchStatus {
+    let app = app.unwrap_or_default();
+    let project = state.read(cx).settings.memory_project(&app).map(str::to_string);
+    let find_subtitles = finds_subtitles(state, cx);
+    WatchStatus {
+        shortcut_id: "shortcut-0".into(),
+        display_mode,
+        monitor: None,
+        app,
+        project,
+        paused: None,
+        lines: 0,
+        find_subtitles,
+    }
+}
+
+/// 第 0 個自訂快捷鍵（假裝正在監看的那一個）的「字幕位置」：開始監看時讀一次，和正式程式一樣。
+fn finds_subtitles(state: &Entity<AppState>, cx: &App) -> bool {
+    state.read(cx).settings.shortcuts.first().is_some_and(|c| c.find_subtitles)
 }
 
 /// 連續翻譯的一句：沒有截圖，只有辨識文字。
@@ -2368,7 +2629,7 @@ fn new_line(state: &Entity<AppState>, source: &str, mode: DisplayMode, phase: Ph
 /// 假裝自動更新：正在用的翻譯記憶多一筆術語（看打開中的明細會不會跟著變、編輯到一半會不會被打斷）。
 fn remember_term(state: &Entity<AppState>, count: u64, cx: &mut App) {
     state.update(cx, |s, cx| {
-        let Some(mut profile) = s.watching().and_then(|w| w.app.clone()).and_then(|app| s.memory_profile(&app)) else { return };
+        let Some(mut profile) = s.watching().and_then(|w| w.project.clone()).and_then(|p| s.memory_profile(&p)) else { return };
         let source = format!("霧笛{count}");
         profile.terms.push(Term { target: source.clone(), source, ..Term::default() });
         profile.lines_seen += 1;
@@ -2379,14 +2640,7 @@ fn remember_term(state: &Entity<AppState>, count: u64, cx: &mut App) {
 /// 假裝連續翻譯正在進行（`--watch`）。
 fn run_watch(cx: &mut App, state: Entity<AppState>, kind: &str, mode: DisplayMode, app: Option<String>) {
     // 用到哪個應用程式的翻譯記憶：整輪都一樣，之後的 `set_watch` 沿用。
-    let status = WatchStatus {
-        shortcut_id: "shortcut-0".into(),
-        display_mode: mode,
-        monitor: None,
-        app,
-        paused: None,
-        lines: 0,
-    };
+    let status = watch_status(&state, mode, app, cx);
     state.update(cx, |s, cx| s.preview_set_watch(Some(status), cx));
     let [first, second, ..] = lines();
     let line = |state: &Entity<AppState>, (source, text): (&str, &str), phase: Phase, cx: &mut App| {

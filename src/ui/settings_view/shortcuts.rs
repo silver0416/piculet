@@ -2,8 +2,8 @@
 //!
 //! 提示詞、擷取範圍、傳送內容、顯示方式用選單，選項是 [`Choice`]：按鈕上的字、選單裡的字和收合時的摘要都從同一個
 //! [`Choice::label`] 來。模型在「選擇模型」畫面挑。翻譯服務與覆蓋原文用不到提示詞、只送文字，連續翻譯也只送文字，
-//! 那幾列改成 [`settled_value`]，寫出實際的值與原因。連續翻譯和覆蓋原文不能一起用：開著連續翻譯時選單裡沒有
-//! 覆蓋原文，選了覆蓋原文時連續翻譯的開關換成「不適用」。
+//! 那幾列改成 [`settled_value`]，寫出實際的值與原因。連續翻譯也能用覆蓋原文（即時蓋字）。
+//! 開著連續翻譯時，下面多一列「字幕位置」（固定／自動尋找）。
 //!
 //! 連續翻譯進行中的那一個：名稱旁有標示，錄製鈕左邊多一顆停止；用到翻譯記憶時，下面一行是哪個應用程式的，
 //! 按了就打開它的記憶。
@@ -44,7 +44,7 @@ impl Field {
         }
     }
 
-    fn choices(self, shortcut: &Shortcut, settings: &Settings) -> Vec<Choice> {
+    fn choices(self, settings: &Settings) -> Vec<Choice> {
         match self {
             Field::Preset => std::iter::once(None)
                 .chain(settings.presets.iter().map(|p| Some(p.id.clone())))
@@ -56,10 +56,8 @@ impl Field {
             Field::Send => [None, Some(SendMode::Image), Some(SendMode::Text)].map(Choice::Send).to_vec(),
             Field::Display => {
                 [None, Some(DisplayMode::Window), Some(DisplayMode::Subtitle), Some(DisplayMode::Overlay)]
-                    .into_iter()
-                    .filter(|mode| *mode != Some(DisplayMode::Overlay) || !shortcut.watches())
                     .map(Choice::Display)
-                    .collect()
+                    .to_vec()
             }
         }
     }
@@ -321,7 +319,7 @@ impl SettingsView {
         let settings = &self.state.read(cx).settings;
         let Some(shortcut) = self.shortcuts.open.as_deref().and_then(|id| settings.shortcut(id)) else { return };
         let current = field.current(shortcut, settings);
-        self.scroll_menu_to(field.choices(shortcut, settings).iter().position(|c| *c == current).unwrap_or(0));
+        self.scroll_menu_to(field.choices(settings).iter().position(|c| *c == current).unwrap_or(0));
         self.open_menu(MenuId::Shortcut(field), cx);
     }
 
@@ -451,7 +449,7 @@ impl SettingsView {
         let error = self.hotkey_error(&target, cx);
         // 正在監看的是不是這一個；值是有沒有暫停。
         let watching = self.state.read(cx).watching().filter(|w| w.shortcut_id == id).map(|w| w.paused.is_some());
-        let memory = watching.and_then(|_| live::memory_app(self.state.read(cx))).map(str::to_string);
+        let memory = watching.and_then(|_| live::memory_project(self.state.read(cx))).map(str::to_string);
         let recorder = self.hotkey_recorder(target, window, cx);
         let touch = touch("heading-touch", window, cx).radius(RADIUS_MD);
         let on = fade("open", open, window, cx);
@@ -604,9 +602,11 @@ impl SettingsView {
 
         let fixed = shortcut.capture == ShortcutCapture::Fixed;
         let fixed_rows = Reveal::new("fixed-region", fixed).show(window, cx, |window, cx| {
-            // 只有連續翻譯會用到翻譯記憶。開關是共用的，在它自己的那一頁。
+            // 只有連續翻譯會用到翻譯記憶。開關是共用的，在它自己的那一頁。覆蓋原文（即時蓋字）一樣帶記憶，
+            // 只有翻譯服務用不上。
             let memory = Reveal::new("memory-row", shortcut.watches()).show(window, cx, |_, cx| {
-                let control = match prompt_unused(settings, shortcut) {
+                let translator = Translator::from_model(shortcut_model(settings, shortcut)).map(Translator::name);
+                let control = match translator {
                     Some(reason) => settled_value(reason, not_applicable()).into_any_element(),
                     None => {
                         let value = if settings.auto_memory { on_label() } else { off_label() };
@@ -618,18 +618,36 @@ impl SettingsView {
                 };
                 row(words::memory(), control).into_any_element()
             });
-            let (pick, repick, watch) = (id.clone(), id.clone(), id.clone());
-            // 選了覆蓋原文就不能開連續翻譯。已經開著的不會走到這裡：它實際用的是字幕。
-            let continuous = if shortcut_display(settings, shortcut) == DisplayMode::Overlay {
-                settled_value(display_mode_label(DisplayMode::Overlay), not_applicable()).into_any_element()
-            } else {
-                Switch::new("shortcut-continuous", shortcut.continuous)
-                    .on_toggle(cx.listener(move |this, on: &bool, _, cx| {
-                        let on = *on;
-                        this.state.update(cx, |s, cx| s.update_shortcut(&watch, cx, |c| c.continuous = on));
-                    }))
-                    .into_any_element()
-            };
+            let (pick, repick, watch, place) = (id.clone(), id.clone(), id.clone(), id.clone());
+            // 覆蓋原文也能連續翻譯：字幕換了，蓋在上面的譯文跟著換。
+            let continuous = Switch::new("shortcut-continuous", shortcut.continuous).on_toggle(cx.listener(
+                move |this, on: &bool, _, cx| {
+                    let on = *on;
+                    this.state.update(cx, |s, cx| s.update_shortcut(&watch, cx, |c| c.continuous = on));
+                },
+            ));
+            // 字幕位置：只有連續翻譯用得到。監看途中改了，下一次開始才生效。
+            let find = shortcut.find_subtitles;
+            let st = self.state.clone();
+            let subtitle_place = Reveal::new("subtitle-place-row", shortcut.watches()).show(window, cx, |window, cx| {
+                // 兩個選項的 Seg 和字幕的「位置」同寬。
+                let seg = Seg::new("shortcut-subtitle-place", [false, true].map(live::subtitle_place_label))
+                    .selected(usize::from(find))
+                    .width(168.)
+                    .on_change(move |ix, _, cx| {
+                        st.update(cx, |s, cx| s.update_shortcut(&place, cx, |c| c.find_subtitles = ix == 1));
+                    });
+                let note = Reveal::new("find-subtitles-note", find).show(window, cx, |_, _| {
+                    div()
+                        .pb(px(10.))
+                        .text_size(px(FS_SM))
+                        .line_height(relative(LH_NORMAL))
+                        .text_color(TEXT_DIM)
+                        .child(live::find_subtitles_note())
+                        .into_any_element()
+                });
+                div().flex().flex_col().child(row(live::subtitle_place_title(), seg)).children(note).into_any_element()
+            });
             FixedRegionRows {
                 id: "shortcut-region",
                 region: shortcut.fixed_region,
@@ -645,6 +663,7 @@ impl SettingsView {
                 }),
             )
             .child(row(live::title(), continuous))
+            .children(subtitle_place)
             .children(memory)
             .into_any_element()
         });
@@ -725,7 +744,7 @@ impl SettingsView {
             move |this, _, cx| this.open_field_menu(field, cx),
             |window, cx| {
                 let items = field
-                    .choices(shortcut, settings)
+                    .choices(settings)
                     .into_iter()
                     .map(|choice| MenuItem {
                         label: choice.label(shortcut, settings).into(),
@@ -888,11 +907,14 @@ mod tests {
             c.display = None;
             s.display_mode = DisplayMode::Overlay;
             assert_eq!(summary(&c, &s, Some("Google 翻譯".into())), "預設（覆蓋原文） · Google 翻譯 · 固定範圍");
-            // 連續翻譯不能用覆蓋原文：實際是字幕，選單裡也沒有覆蓋原文。
+            // 連續翻譯也能用覆蓋原文（即時蓋字）。
             c.continuous = true;
-            assert_eq!(summary(&c, &s, Some("Google 翻譯".into())), "Google 翻譯 · 固定範圍 · 連續翻譯");
-            assert_eq!(Choice::Display(None).label(&c, &s), "預設（置頂字幕）");
-            assert!(!Field::Display.choices(&c, &s).contains(&Choice::Display(Some(DisplayMode::Overlay))));
+            assert_eq!(
+                summary(&c, &s, Some("Google 翻譯".into())),
+                "預設（覆蓋原文） · Google 翻譯 · 固定範圍 · 連續翻譯"
+            );
+            assert_eq!(Choice::Display(None).label(&c, &s), "預設（覆蓋原文）");
+            assert!(Field::Display.choices(&s).contains(&Choice::Display(Some(DisplayMode::Overlay))));
         });
     }
 
@@ -939,9 +961,9 @@ mod tests {
     #[test]
     fn every_choice_can_be_selected_back() {
         let s = settings(Lang::ZhTw);
-        assert_eq!(Field::Preset.choices(&Shortcut::default(), &s).len(), s.presets.len() + 1);
+        assert_eq!(Field::Preset.choices(&s).len(), s.presets.len() + 1);
         for field in [Field::Preset, Field::Capture, Field::Send, Field::Display] {
-            for choice in field.choices(&Shortcut::default(), &s) {
+            for choice in field.choices(&s) {
                 let mut c = Shortcut::default();
                 choice.clone().apply(&mut c);
                 assert_eq!(field.current(&c, &s), choice);

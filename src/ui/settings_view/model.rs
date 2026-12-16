@@ -19,7 +19,7 @@ enum KeyLine {
 }
 
 /// 推理強度裡這個模型不能選的項目（[`ReasoningEffort::ALL`] 的索引）；不知道模型的能力時都能選。
-fn unsupported_efforts(model: Option<&ModelInfo>) -> Vec<usize> {
+pub(in crate::ui) fn unsupported_efforts(model: Option<&ModelInfo>) -> Vec<usize> {
     let Some(model) = model else { return Vec::new() };
     let supports = |effort: ReasoningEffort| {
         let name = match effort {

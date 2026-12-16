@@ -370,6 +370,8 @@ pub enum SystemEvent {
     HotkeyPressed,
     /// 使用者按下框選擷取的全域快捷鍵。
     RegionHotkeyPressed,
+    /// 使用者按下「快捷設定」的全域快捷鍵。
+    QuickSettingsHotkeyPressed,
     /// 使用者按下自訂快捷鍵（`SystemService::set_custom_hotkeys` 註冊的其中一個）。
     CustomHotkeyPressed(Hotkey),
     /// 字幕顯示時按下 Esc（只有 set_escape_hotkey(true) 期間才會送）。
@@ -378,6 +380,8 @@ pub enum SystemEvent {
     OpenSettings,
     /// 系統匣選單「立即擷取」。
     CaptureNow,
+    /// 系統匣選單「快捷設定」。
+    OpenQuickSettings,
     /// 系統匣選單「更新至 …」，或點了 `notify` 的通知。
     OpenUpdate,
     /// 系統匣選單「停止連續翻譯」（`set_watching(true)` 期間才有這一項）。
@@ -387,7 +391,7 @@ pub enum SystemEvent {
 }
 
 /// 在自己的背景執行緒跑 Win32 訊息迴圈：RegisterHotKey（hwnd 用服務自己的隱藏視窗）、
-/// Shell_NotifyIconW 系統匣圖示與右鍵選單（立即擷取／開啟設定／分隔線／結束），
+/// Shell_NotifyIconW 系統匣圖示與右鍵選單（立即擷取／快捷設定／開啟設定／分隔線／結束），
 /// 啟動及收到 TaskbarCreated 時加入圖示。Explorer 尚未就緒時，服務保持運作並每兩秒重試。
 /// 事件經 async_channel 送出。
 /// 圖示用程式產生（32×32 與 16×16，膠囊或圓角方形，主色 #4fb8f5 配深色 #0b0d11），不需要外部檔案。
@@ -437,8 +441,20 @@ impl SystemService {
         }
     }
 
+    /// 註冊或替換「快捷設定」的快捷鍵，傳入 None 則取消。和主快捷鍵、框選鍵、自訂快捷鍵相同時不註冊；
+    /// 註冊失敗時保留原先的。按下時送 `SystemEvent::QuickSettingsHotkeyPressed`。
+    pub fn set_quick_hotkey(&self, hotkey: Option<Hotkey>) -> Result<(), PlatformError> {
+        #[cfg(windows)]
+        return self.inner.set_quick_hotkey(hotkey);
+        #[cfg(not(windows))]
+        {
+            let _ = hotkey;
+            Err(PlatformError::Unsupported)
+        }
+    }
+
     /// 把自訂快捷鍵換成這一組：不在清單裡的取消、已經註冊的保留、新的註冊。空清單＝全部取消。
-    /// 回傳和 `hotkeys` 同長度、同順序的結果；個別失敗（被占用、無效、和主快捷鍵或框選鍵相同、清單裡重複）
+    /// 回傳和 `hotkeys` 同長度、同順序的結果；個別失敗（被占用、無效、和三個內建快捷鍵之一相同、清單裡重複）
     /// 不影響其他鍵。按下時送 `SystemEvent::CustomHotkeyPressed`。
     pub fn set_custom_hotkeys(&self, hotkeys: &[Hotkey]) -> Vec<Result<(), PlatformError>> {
         #[cfg(windows)]

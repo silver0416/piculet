@@ -86,6 +86,7 @@ mod windows {
                     language: Some(language.tag.clone()),
                 },
                 thresholds: Thresholds::default(),
+                find_subtitles: false,
             },
             {
                 let failed = Arc::clone(&failed);

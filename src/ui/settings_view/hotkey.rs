@@ -1,4 +1,4 @@
-//! 「快捷鍵」頁：螢幕擷取（含擷取範圍）、範圍擷取、自訂快捷鍵（在 `shortcuts.rs`），以及錄製快捷鍵。
+//! 「快捷鍵」頁：螢幕擷取（含擷取範圍）、範圍擷取、快捷設定、自訂快捷鍵（在 `shortcuts.rs`），以及錄製快捷鍵。
 
 use super::*;
 use st_config::CaptureRect;
@@ -14,6 +14,8 @@ pub(super) enum HotkeyTarget {
     Main,
     /// 範圍擷取。
     Region,
+    /// 開關「快捷設定」小視窗。
+    Quick,
     /// 自訂快捷鍵的 id。
     Shortcut(String),
 }
@@ -89,6 +91,7 @@ impl SettingsView {
         let result = self.state.update(cx, |s, cx| match target {
             HotkeyTarget::Main => s.set_hotkey(text, cx),
             HotkeyTarget::Region => s.set_region_hotkey(text, cx),
+            HotkeyTarget::Quick => s.set_quick_hotkey(text, cx),
             HotkeyTarget::Shortcut(id) => s.set_shortcut_hotkey(id, text, cx),
         });
         match result {
@@ -173,6 +176,7 @@ impl SettingsView {
         let (id, current): (ElementId, String) = match &target {
             HotkeyTarget::Main => ("recorder-main".into(), settings.hotkey.clone()),
             HotkeyTarget::Region => ("recorder-region".into(), settings.region_hotkey.clone()),
+            HotkeyTarget::Quick => ("recorder-quick".into(), settings.quick_settings_hotkey.clone()),
             HotkeyTarget::Shortcut(id) => (
                 ElementId::Name(format!("recorder-{id}").into()),
                 settings.shortcut(id).map(|s| s.hotkey.clone()).unwrap_or_default(),
@@ -261,6 +265,7 @@ impl SettingsView {
         self.hotkey_msgs.get(target).cloned().or_else(|| match target {
             HotkeyTarget::Main => state.hotkey_error.clone(),
             HotkeyTarget::Region => state.region_hotkey_error.clone(),
+            HotkeyTarget::Quick => state.quick_hotkey_error.clone(),
             HotkeyTarget::Shortcut(id) => state.shortcut_errors.get(id).cloned(),
         })
     }
@@ -269,6 +274,7 @@ impl SettingsView {
         let state = self.state.read(cx);
         let capture = state.settings.capture.clone();
         let region_unset = state.settings.region_hotkey.trim().is_empty();
+        let quick_unset = state.settings.quick_settings_hotkey.trim().is_empty();
         let selecting = state.selecting_region;
         let fixed = capture.fixed_region_enabled;
 
@@ -337,7 +343,25 @@ impl SettingsView {
         ))
         .children(reveal_error("region-hotkey-error", region_error, window, cx));
 
+        let quick_error = self.hotkey_error(&HotkeyTarget::Quick, cx);
+        let clear = self.clear_hotkey_button(
+            "clear-quick-hotkey",
+            tr!(zh_tw: "清除", zh_cn: "清除", ja: "クリア", en: "Clear"),
+            HotkeyTarget::Quick,
+            quick_unset,
+            cx,
+        );
+        let recorder = self.hotkey_recorder(HotkeyTarget::Quick, window, cx);
+        let quick = group(group_title(crate::state::quick_settings_name()), false)
+            .child(row(
+                hotkey_title(),
+                div().flex().items_center().gap(px(SPACE_2)).child(clear).child(recorder),
+            ))
+            .children(reveal_error("quick-hotkey-error", quick_error, window, cx));
+
         let shortcuts = self.render_shortcuts(window, cx);
-        PageView::new(div().flex().flex_col().children(alert).child(screen).child(region).child(shortcuts))
+        PageView::new(
+            div().flex().flex_col().children(alert).child(screen).child(region).child(quick).child(shortcuts),
+        )
     }
 }

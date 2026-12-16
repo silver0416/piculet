@@ -1,4 +1,4 @@
-//! 視窗管理：建立、顯示、隱藏、定位設定視窗、回應視窗、置頂字幕與覆蓋原文。
+//! 視窗管理：建立、顯示、隱藏、定位設定視窗、回應視窗、置頂字幕、覆蓋原文與「快捷設定」小視窗。
 //!
 //! 視窗建立後就不關閉，只隱藏（GPUI 在最後一個視窗關閉時會結束程式；常駐 App 只能從系統匣結束）。
 //!
@@ -14,14 +14,14 @@ use std::time::Duration;
 use gpui::*;
 use gpui_component::Root;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use st_config::{DisplayMode, SubtitleAnchor, SubtitlePosition, SubtitleSize};
+use st_config::{DisplayMode, QuickSettingsPosition, SubtitleAnchor, SubtitlePosition, SubtitleSize};
 use st_platform::{MonitorInfo, ScreenRect};
 
-use crate::state::{AppEvent, AppState, Phase};
+use crate::state::{AppEvent, AppState, Phase, QuickPage};
 use crate::ui::{
-    OVERLAY_BAR_HEIGHT, OVERLAY_BAR_PILL, OVERLAY_BAR_WIDTH, OverlayBar, OverlayBarEvent, OverlayView,
-    ResponseView, SUBTITLE_INSET_BOTTOM, SUBTITLE_INSET_SIDE, SUBTITLE_INSET_TOP, SettingsView, SubtitleEvent,
-    SubtitleView, ViewEvent,
+    OVERLAY_BAR_HEIGHT, OVERLAY_BAR_PILL, OVERLAY_BAR_WIDTH, OverlayBar, OverlayBarEvent, OverlayView, QUICK_MAX_H,
+    QUICK_W, QuickEvent, QuickSettingsView, ResponseView, SUBTITLE_INSET_BOTTOM, SUBTITLE_INSET_SIDE,
+    SUBTITLE_INSET_TOP, SettingsView, SubtitleEvent, SubtitleView, ViewEvent,
 };
 
 /// 字幕面板（看得到的部分）離螢幕可用範圍邊緣的距離（邏輯像素）。
@@ -40,6 +40,10 @@ const OVERLAY_BAR_GAP: f32 = 8.0;
 const OVERLAY_BAR_DELAY: Duration = Duration::from_millis(400);
 /// 覆蓋原文的視窗先清空再隱藏，中間等幾格讓它畫完。
 const OVERLAY_CLEAR: Duration = Duration::from_millis(50);
+/// 「快捷設定」第一次打開時離可用範圍右、下緣的距離（邏輯像素）。
+const QUICK_MARGIN: f32 = 16.0;
+/// 「快捷設定」還沒量到內容高度前用的高。
+const QUICK_DEFAULT_H: f32 = 320.0;
 
 pub fn hwnd_of(window: &Window) -> Option<isize> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
@@ -166,8 +170,12 @@ struct OverlayWindows {
     /// 視窗已經照這個範圍擺好。
     placed: Option<ScreenRect>,
     bar_visible: bool,
+    /// 連續翻譯的即時蓋字：每一句換一筆，視窗留著；工具列只在這一句失敗時出現。
+    live: bool,
     /// 每次重新擺放或收起就加一：還在擺的上一次看到不同就放棄，不會把已經收起的視窗又叫出來。
     epoch: Rc<Cell<u32>>,
+    /// 即時蓋字的工具列每次出現或收起就加一，作用同 `epoch`（只管工具列，不影響覆蓋層的擺放）。
+    bar_epoch: Rc<Cell<u32>>,
     /// 等一下要做的事：辨識太久時先顯示工具列，或清空後隱藏視窗。換了下一個動作就取消。
     pending: Option<Task<()>>,
 }
@@ -179,6 +187,14 @@ impl OverlayWindows {
         let current = epoch.get().wrapping_add(1);
         epoch.set(current);
         move || epoch.get() == current
+    }
+
+    /// 即時蓋字的工具列：之前還沒擺完的工具列作廢，覆蓋層照常；回傳「這次擺放還有效嗎」。
+    fn renew_bar(&self) -> impl Fn() -> bool + Clone + use<> {
+        let (epoch, bar_epoch) = (self.epoch.clone(), self.bar_epoch.clone());
+        let (current, bar) = (epoch.get(), bar_epoch.get().wrapping_add(1));
+        bar_epoch.set(bar);
+        move || epoch.get() == current && bar_epoch.get() == bar
     }
 }
 
@@ -196,6 +212,13 @@ pub struct WindowManager {
     overlay: OverlayWindows,
     /// 設定視窗裡的 view（字幕的「設定」按鈕要切到字幕分類）。
     settings_view: Option<WeakEntity<SettingsView>>,
+    /// 「快捷設定」小視窗：建立一次，之後只顯示、隱藏。
+    quick: Option<Managed<QuickSettingsView>>,
+    quick_visible: bool,
+    /// 內容要的高（邏輯像素，[`QuickEvent::DesiredHeight`]）。
+    quick_height: f32,
+    /// 正在拖動「快捷設定」（輪詢游標的工作）。期間不依內容高度重新定位。
+    quick_gesture: Option<Task<()>>,
     _subscriptions: [Subscription; 2],
 }
 
@@ -218,6 +241,10 @@ impl WindowManager {
                 subtitle_gesture: None,
                 overlay: OverlayWindows::default(),
                 settings_view: None,
+                quick: None,
+                quick_visible: false,
+                quick_height: QUICK_DEFAULT_H,
+                quick_gesture: None,
                 _subscriptions: [events, changes],
             }
         })
@@ -226,12 +253,16 @@ impl WindowManager {
     fn on_app_event(&mut self, event: &AppEvent, cx: &mut Context<Self>) {
         match event {
             AppEvent::SessionStarted { id, display_mode } => match display_mode {
-                // 連續翻譯不會用覆蓋原文（設定裡選不到，狀態層也會改成字幕）：真的遇到時用回應視窗顯示。
-                DisplayMode::Overlay if self.state.read(cx).watching().is_none() => {
+                // 連續翻譯送出的一句：即時蓋字。
+                DisplayMode::Overlay if self.is_continuous(*id, cx) => {
+                    self.hide_subtitle(cx);
+                    self.start_live_overlay(*id, cx);
+                }
+                DisplayMode::Overlay => {
                     self.hide_subtitle(cx);
                     self.start_overlay(*id, cx);
                 }
-                DisplayMode::Window | DisplayMode::Overlay => {
+                DisplayMode::Window => {
                     self.hide_overlay(cx);
                     self.hide_subtitle(cx);
                     // 連續翻譯的每一句都會到這裡：視窗已經開著就不要搶走遊戲的焦點。
@@ -259,6 +290,7 @@ impl WindowManager {
             }
             AppEvent::WatchChanged => self.on_watch_changed(cx),
             AppEvent::OpenSettings => self.show_settings(cx),
+            AppEvent::OpenQuickSettings { page } => self.show_quick_settings(*page, cx),
             AppEvent::OpenUpdate => self.show_update(cx),
             AppEvent::SettingsChanged => {
                 // 調整大小時每一格都會寫設定，位置由調整大小的迴圈自己設。
@@ -532,7 +564,9 @@ impl WindowManager {
         let started = watching.is_some();
         // 畫面上那一筆是不是連續翻譯送出的，還在不在跑。
         let line = state.current.as_ref().filter(|s| s.continuous).map(|s| (s.id, s.phase.is_busy()));
-        if started {
+        // 開始監看時收起單次擷取的覆蓋；停止時收起即時蓋字（底下的原文不會再有人更新它）。
+        // 暫停、恢復與換記憶專案也會走到這裡：監看中的即時蓋字不能收。
+        if started != self.overlay.live {
             self.hide_overlay(cx);
         }
         match (watching, line) {
@@ -541,7 +575,9 @@ impl WindowManager {
                 self.show_subtitle(cx);
             }
             // 用回應視窗顯示：開始時就叫出來，但不搶走遊戲的焦點。
-            (Some(DisplayMode::Window | DisplayMode::Overlay), _) => self.show_response_quietly(cx),
+            (Some(DisplayMode::Window), _) => self.show_response_quietly(cx),
+            // 覆蓋原文：第一句出現時才蓋上去。
+            (Some(DisplayMode::Overlay), _) => {}
             // 停止了：最後一句還在翻就等它結束（結束時會排自動隱藏）。
             (None, Some((_, true))) => {}
             (None, Some((id, false))) => self.schedule_auto_hide(id, cx),
@@ -757,6 +793,134 @@ impl WindowManager {
         }
     }
 
+    // ───────────────────────── 快捷設定 ─────────────────────────
+
+    /// 「快捷設定」的快捷鍵：開著就收起來，收著就打開。
+    pub fn toggle_quick_settings(&mut self, cx: &mut Context<Self>) {
+        if self.quick_visible {
+            self.hide_quick_settings(cx);
+        } else {
+            self.show_quick_settings(None, cx);
+        }
+    }
+
+    /// 打開「快捷設定」並切到 `page`（None＝維持原本的分類）。不搶焦點：遊戲或原本的視窗仍在前景。
+    pub fn show_quick_settings(&mut self, page: Option<QuickPage>, cx: &mut Context<Self>) {
+        let Some(hwnd) = self.ensure_quick(cx) else { return };
+        if let Some(w) = self.quick.as_ref() {
+            w.handle.update(cx, |view, _, cx| view.show(page, cx)).ok();
+        }
+        self.quick_visible = true;
+        self.position_quick(cx, move || {
+            raise_topmost(hwnd);
+            st_platform::show_no_activate(hwnd);
+        });
+    }
+
+    /// 「快捷設定」正在顯示。
+    #[allow(dead_code)] // 預覽用（`examples/ui_preview.rs`）。
+    pub fn quick_settings_visible(&self) -> bool {
+        self.quick_visible
+    }
+
+    pub fn hide_quick_settings(&mut self, cx: &mut Context<Self>) {
+        self.quick_visible = false;
+        self.quick_gesture = None;
+        if let Some(hwnd) = self.quick.as_ref().map(|w| w.hwnd) {
+            native(cx, move || st_platform::hide_window(hwnd));
+        }
+    }
+
+    fn ensure_quick(&mut self, cx: &mut Context<Self>) -> Option<isize> {
+        if let Some(w) = self.quick.as_ref() {
+            return Some(w.hwnd);
+        }
+        let state = self.state.clone();
+        let this = cx.weak_entity();
+        let managed = open_popup(size(px(QUICK_W), px(self.quick_height)), cx, move |_, window, cx| {
+            let view = cx.new(|cx| QuickSettingsView::new(state, window, cx));
+            cx.subscribe(&view, move |_, event: &QuickEvent, cx| {
+                let event = event.clone();
+                this.update(cx, |wm, cx| match event {
+                    QuickEvent::Close => wm.hide_quick_settings(cx),
+                    QuickEvent::DragStarted => wm.begin_quick_drag(cx),
+                    QuickEvent::DesiredHeight(h) => {
+                        if h != wm.quick_height {
+                            wm.quick_height = h;
+                            if wm.quick_visible && wm.quick_gesture.is_none() {
+                                wm.position_quick(cx, || {});
+                            }
+                        }
+                    }
+                })
+                .ok();
+            })
+            .detach();
+            view
+        })?;
+        let hwnd = managed.hwnd;
+        self.quick = Some(managed);
+        Some(hwnd)
+    }
+
+    /// 擺到存下來的位置（沒有就是滑鼠所在螢幕可用範圍的右下角），夾回可用範圍內。
+    fn position_quick(&mut self, cx: &mut Context<Self>, then: impl FnOnce() + 'static) {
+        let Some(hwnd) = self.quick.as_ref().map(|w| w.hwnd) else { return };
+        let saved = self.state.read(cx).settings.quick_settings_position;
+        let monitor = match saved {
+            Some(p) => st_platform::monitor_from_rect(ScreenRect { x: p.x, y: p.y - i32::from(p.bottom), width: 1, height: 1 }),
+            None => st_platform::cursor_monitor(),
+        };
+        // 取不到游標位置（例如安全桌面）時用主螢幕：一定要顯示得出來。
+        let primary = || st_platform::monitor_from_rect(ScreenRect { x: 0, y: 0, width: 1, height: 1 });
+        let Some(monitor) = monitor.or_else(st_platform::cursor_monitor).or_else(primary) else { return };
+        let client = quick_rect(saved, monitor.work_area, monitor.scale_factor.max(0.5), self.quick_height);
+        place(cx, hwnd, frame_insets(hwnd).outside(client), then);
+    }
+
+    /// 按住頂列拖動：和字幕一樣輪詢游標移動視窗，放開時記住位置。
+    fn begin_quick_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(hwnd) = self.quick.as_ref().map(|w| w.hwnd) else { return };
+        let (Some(start), Some(origin)) = (st_platform::cursor_position(), st_platform::window_rect(hwnd)) else {
+            return;
+        };
+        let executor = cx.background_executor().clone();
+        self.quick_gesture = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
+            let mut moved = false;
+            loop {
+                executor.timer(DRAG_POLL).await;
+                let pressed = button_held(hwnd);
+                if let Some((x, y)) = st_platform::cursor_position() {
+                    let (dx, dy) = (x - start.0, y - start.1);
+                    moved |= dx.abs() > DRAG_THRESHOLD || dy.abs() > DRAG_THRESHOLD;
+                    if moved {
+                        st_platform::move_window(hwnd, origin.x + dx, origin.y + dy);
+                    }
+                }
+                if !pressed {
+                    break;
+                }
+            }
+            this.update(cx, |wm, cx| wm.end_quick_drag(moved, cx)).ok();
+        }));
+    }
+
+    fn end_quick_drag(&mut self, moved: bool, cx: &mut Context<Self>) {
+        self.quick_gesture = None;
+        let Some(hwnd) = self.quick.as_ref().map(|w| w.hwnd) else { return };
+        if moved
+            && let Some(rect) = st_platform::client_rect(hwnd)
+            && let Some(monitor) = st_platform::monitor_from_rect(rect)
+        {
+            let position = quick_position(rect, monitor.work_area);
+            self.state.update(cx, |s, cx| s.update_settings(cx, |st| st.quick_settings_position = Some(position)));
+        }
+        // 拖到螢幕外或換了縮放不同的螢幕：照存下來的位置重新擺（夾回可用範圍、換成那個螢幕的大小）。
+        if self.quick_visible {
+            self.position_quick(cx, || {});
+        }
+    }
+
     pub fn hide_subtitle(&mut self, cx: &mut Context<Self>) {
         self.hide_task = None;
         self.subtitle_gesture = None;
@@ -861,16 +1025,53 @@ impl WindowManager {
         self.sync_overlay(cx);
     }
 
+    /// 這一筆是連續翻譯自動送出的。
+    fn is_continuous(&self, id: u64, cx: &App) -> bool {
+        self.state.read(cx).current.as_ref().is_some_and(|s| s.id == id && s.continuous)
+    }
+
+    /// 連續翻譯的一句要用覆蓋原文顯示。視窗沿用上一句的，蓋什麼由覆蓋層自己跟
+    /// （[`AppState::shown_overlay`]）：換了一句先什麼都不蓋，補完的新譯文回來前蓋著上一版。
+    fn start_live_overlay(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.overlay.live {
+            // 單次擷取的覆蓋還在：連工具列一起收掉。
+            self.hide_overlay(cx);
+            self.overlay.live = true;
+        }
+        self.overlay.session = Some(id);
+        self.refresh_escape(cx);
+        self.sync_overlay(cx);
+    }
+
     /// 狀態變了：辨識完就把視窗擺好。內容（譯文、看原文、進度）由各 view 自己跟。
     fn sync_overlay(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.overlay.session else { return };
-        let Some(session) = self.state.read(cx).current.as_ref().filter(|s| s.id == id) else {
+        let current = self.state.read(cx).current.as_ref();
+        let Some(session) = current.filter(|s| s.id == id) else {
+            // 即時蓋字換成下一句了：等它的 SessionStarted 接手，視窗不收（收了再擺會閃一下）。
+            let next_line = self.overlay.live
+                && current.is_some_and(|s| s.continuous && s.display_mode == DisplayMode::Overlay);
             // 換成歷史裡的另一筆了：畫面上的譯文不再是目前這筆。
-            return self.hide_overlay(cx);
+            if !next_line {
+                self.hide_overlay(cx);
+            }
+            return;
         };
         let Some(overlay) = session.overlay.as_ref().filter(|o| !o.blocks.is_empty()) else { return };
         let rect = overlay.rect;
+        // 即時蓋字的工具列：這一句失敗才出現，之後有一句成功就收起來；還在翻的維持原樣。
+        let live_bar = match &session.phase {
+            _ if !self.overlay.live => None,
+            Phase::Failed(_) => Some(true),
+            Phase::Done => Some(false),
+            _ => None,
+        };
         if self.overlay.placed == Some(rect) {
+            match live_bar {
+                Some(true) if !self.overlay.bar_visible => self.show_live_bar(cx),
+                Some(false) if self.overlay.bar_visible => self.hide_live_bar(cx),
+                _ => {}
+            }
             return;
         }
         let blocks: Vec<ScreenRect> = overlay
@@ -902,15 +1103,62 @@ impl WindowManager {
             native(cx, move || st_platform::hide_window(hwnd));
         }
         // 工具列跟著範圍的右下角；要排在覆蓋層後面擺，才會疊在它上面。
-        if let Some((_, monitor)) = areas.iter().max_by_key(|(a, _)| (a.y + a.height as i32, a.x + a.width as i32)) {
-            let place = bar_place(rect, &blocks, monitor.work_area, monitor.scale_factor);
+        if self.overlay.live {
+            // 不要工具列時也明確收起來：上面取消了 `pending`，收起覆蓋層時排好的「隱藏視窗」不會再執行。
+            match live_bar {
+                Some(true) => self.show_live_bar(cx),
+                _ => self.hide_live_bar(cx),
+            }
+        } else if let Some(place) = overlay_bar_place(rect, &blocks) {
             self.show_overlay_bar(place, wanted, cx);
         }
     }
 
+    /// 即時蓋字的這一句失敗了：在範圍旁邊顯示工具列與原因。
+    fn show_live_bar(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.overlay.session else { return };
+        let state = self.state.read(cx);
+        let Some(overlay) = state.current.as_ref().filter(|s| s.id == id).and_then(|s| s.overlay.as_ref()) else {
+            return;
+        };
+        let rect = overlay.rect;
+        let blocks: Vec<ScreenRect> = overlay
+            .blocks
+            .iter()
+            .map(|b| ScreenRect {
+                x: rect.x + b.x as i32,
+                y: rect.y + b.y as i32,
+                width: b.width.ceil() as u32,
+                height: b.height.ceil() as u32,
+            })
+            .collect();
+        if let Some(place) = overlay_bar_place(rect, &blocks) {
+            let wanted = self.overlay.renew_bar();
+            self.show_overlay_bar(place, wanted, cx);
+        }
+    }
+
+    /// 收起即時蓋字的工具列，覆蓋層照常。先清空再隱藏（同 [`Self::hide_overlay`]）。
+    fn hide_live_bar(&mut self, cx: &mut Context<Self>) {
+        self.overlay.bar_visible = false;
+        let still = self.overlay.renew_bar();
+        let Some(bar) = &self.overlay.bar else { return };
+        let hwnd = bar.hwnd;
+        bar.handle.update(cx, |view, _, cx| view.set_visible(false, cx)).ok();
+        cx.spawn(async move |_, cx: &mut AsyncApp| {
+            cx.background_executor().timer(OVERLAY_CLEAR).await;
+            // 這段時間裡又出現了（或整個收起來了）就不動它。
+            if still() {
+                st_platform::hide_window(hwnd);
+            }
+        })
+        .detach();
+    }
+
     /// 這一次結束了。什麼都沒有蓋上去時：自己取消的就收起來，失敗或沒有文字的改用回應視窗說明原因。
     fn finish_overlay(&mut self, id: u64, cx: &mut Context<Self>) {
-        if self.overlay.session != Some(id) {
+        // 即時蓋字的每一句都有可以蓋的文字；失敗只顯示工具列（`sync_overlay`），不收起也不改用回應視窗。
+        if self.overlay.session != Some(id) || self.overlay.live {
             return;
         }
         let Some(session) = self.state.read(cx).current.as_ref().filter(|s| s.id == id) else { return };
@@ -927,7 +1175,13 @@ impl WindowManager {
     }
 
     /// 工具列的關閉、Esc：收起覆蓋層與工具列；還在翻譯就停止，也不再盯著畫面。
+    /// 即時蓋字時和關掉字幕一樣，連續翻譯一起停止：蓋上去的譯文沒有地方顯示了。
     pub fn dismiss_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.overlay.live {
+            self.hide_overlay(cx);
+            self.state.update(cx, |s, cx| s.stop_watch(cx));
+            return;
+        }
         if let Some(id) = self.overlay.session {
             self.hide_overlay(cx);
             self.state.update(cx, |s, cx| s.close_overlay(id, cx));
@@ -942,6 +1196,7 @@ impl WindowManager {
 
     /// 只收起視窗，不停止翻譯。先清空再隱藏：隱藏的視窗不會重畫，下次出現的第一格會是這次留下的譯文。
     fn hide_overlay(&mut self, cx: &mut Context<Self>) {
+        self.overlay.live = false;
         if self.overlay.session.take().is_none() {
             return;
         }
@@ -993,6 +1248,11 @@ impl WindowManager {
                     let event = event.clone();
                     this.update(cx, |wm, cx| match event {
                         OverlayBarEvent::Close => wm.dismiss_overlay(cx),
+                        // 即時蓋字（只在失敗時有工具列）：只收起工具列，連續翻譯照常，下一句照樣蓋上去。
+                        OverlayBarEvent::OpenInWindow if wm.overlay.live => {
+                            wm.hide_live_bar(cx);
+                            wm.show_response(cx);
+                        }
                         // 翻譯結束後才有這顆：關掉覆蓋層，同一筆改到回應視窗看。
                         OverlayBarEvent::OpenInWindow => {
                             wm.dismiss_overlay(cx);
@@ -1018,6 +1278,13 @@ impl WindowManager {
             st_platform::show_no_activate(hwnd);
         });
     }
+}
+
+/// 工具列跟著範圍的右下角（擺在範圍所在、最靠右下的那個螢幕）。
+fn overlay_bar_place(rect: ScreenRect, blocks: &[ScreenRect]) -> Option<ScreenRect> {
+    let areas = areas_by_monitor(rect, st_platform::monitor_from_rect);
+    let (_, monitor) = areas.iter().max_by_key(|(a, _)| (a.y + a.height as i32, a.x + a.width as i32))?;
+    Some(bar_place(rect, blocks, monitor.work_area, monitor.scale_factor))
 }
 
 /// 開一個隱藏的置頂小視窗：透明、沒有外框、點了不搶焦點。
@@ -1054,10 +1321,38 @@ fn open_popup<V: Render + 'static>(
     match handle {
         Ok(handle) => Some(Managed { handle, hwnd }),
         Err(e) => {
-            log::warn!("無法開啟覆蓋原文的視窗：{e}");
+            log::warn!("無法開啟小視窗：{e}");
             None
         }
     }
+}
+
+/// 「快捷設定」的內容區（實體像素）。存過位置就照存的放：`bottom` 的下緣對齊存下的 `y`（內容變多時往上長），
+/// 否則上緣對齊；沒存過就放在可用範圍的右下角，離邊緣 [`QUICK_MARGIN`]。最後一律夾回可用範圍內。
+fn quick_rect(saved: Option<QuickSettingsPosition>, work: ScreenRect, scale: f32, height: f32) -> ScreenRect {
+    let px_of = |logical: f32| (logical * scale).round() as i32;
+    let width = px_of(QUICK_W).min(work.width as i32).max(1);
+    let height = px_of(height.min(QUICK_MAX_H)).min(work.height as i32).max(1);
+    let (x, y) = match saved {
+        Some(p) if p.bottom => (p.x, p.y - height),
+        Some(p) => (p.x, p.y),
+        None => (
+            work.x + work.width as i32 - width - px_of(QUICK_MARGIN),
+            work.y + work.height as i32 - height - px_of(QUICK_MARGIN),
+        ),
+    };
+    let x = x.clamp(work.x, work.x + work.width as i32 - width);
+    let y = y.clamp(work.y, work.y + work.height as i32 - height);
+    ScreenRect { x, y, width: width as u32, height: height as u32 }
+}
+
+/// 拖完的位置：視窗中心在可用範圍的下半部就記下緣（內容變多時往上長），否則記上緣。先夾回可用範圍內。
+fn quick_position(rect: ScreenRect, work: ScreenRect) -> QuickSettingsPosition {
+    let (w, h) = (rect.width.min(work.width) as i32, rect.height.min(work.height) as i32);
+    let x = rect.x.clamp(work.x, work.x + work.width as i32 - w);
+    let y = rect.y.clamp(work.y, work.y + work.height as i32 - h);
+    let bottom = y + h / 2 > work.y + work.height as i32 / 2;
+    QuickSettingsPosition { x, y: if bottom { y + h } else { y }, bottom }
 }
 
 /// 只讓 `rects`（視窗內的邏輯像素）畫得出來、收得到點擊；其他地方點擊直接落到底下的視窗。
@@ -1367,11 +1662,11 @@ mod tests {
     // 不用 `use super::*`：會把 gpui 的 `test` 巨集帶進來蓋掉 #[test]。
     use super::{
         FrameInsets, PanelInsets, PanelRect, SUBTITLE_INSET_BOTTOM, SUBTITLE_INSET_SIDE, SUBTITLE_INSET_TOP,
-        anchor_from_rect, areas_by_monitor, bar_place, bottom, clamp_panel, intersection, region_rects, resize_panel,
-        right,
+        QUICK_MARGIN, QUICK_W, anchor_from_rect, areas_by_monitor, bar_place, bottom, clamp_panel, intersection,
+        quick_position, quick_rect, region_rects, resize_panel, right,
     };
     use gpui::{Bounds, ResizeEdge, point, px, size};
-    use st_config::SubtitlePosition;
+    use st_config::{QuickSettingsPosition, SubtitlePosition};
     use st_platform::{MonitorInfo, ScreenRect};
 
     fn monitor() -> MonitorInfo {
@@ -1515,5 +1810,47 @@ mod tests {
         assert_eq!(s.height, 160.0);
         let insets = PanelInsets::at(1.25);
         assert_eq!(insets.panel_of(insets.client_of(r)), r);
+    }
+
+    #[test]
+    fn quick_settings_opens_bottom_right_then_where_it_was_left() {
+        let work = ScreenRect { x: -1920, y: 0, width: 1920, height: 1040 };
+        // 第一次：右下角，離邊 16（150% 縮放 = 24 實體像素）。
+        let r = quick_rect(None, work, 1.5, 300.0);
+        assert_eq!((r.width, r.height), ((QUICK_W * 1.5) as u32, 450));
+        assert_eq!(r.x + r.width as i32, work.x + work.width as i32 - (QUICK_MARGIN * 1.5) as i32);
+        assert_eq!(r.y + r.height as i32, 1040 - 24);
+        // 高度上限 480。
+        assert_eq!(quick_rect(None, work, 1.0, 900.0).height, 480);
+
+        // 拖到下半部：記下緣，內容變多時往上長。
+        let dragged = ScreenRect { x: -900, y: 600, width: 360, height: 300 };
+        let p = quick_position(dragged, work);
+        assert_eq!(p, QuickSettingsPosition { x: -900, y: 900, bottom: true });
+        let taller = quick_rect(Some(p), work, 1.0, 400.0);
+        assert_eq!((taller.y, taller.y + taller.height as i32), (500, 900));
+        // 上半部：記上緣。
+        let p = quick_position(ScreenRect { y: 40, ..dragged }, work);
+        assert_eq!(p, QuickSettingsPosition { x: -900, y: 40, bottom: false });
+        assert_eq!(quick_rect(Some(p), work, 1.0, 400.0).y, 40);
+    }
+
+    #[test]
+    fn quick_settings_is_pulled_back_on_screen() {
+        let work = ScreenRect { x: 0, y: 0, width: 1600, height: 900 };
+        // 存的位置在已經拔掉的螢幕上（或拖出去一半）：夾回可用範圍。
+        let off = QuickSettingsPosition { x: 2500, y: -300, bottom: false };
+        let r = quick_rect(Some(off), work, 1.0, 300.0);
+        assert_eq!((r.x, r.y), (1600 - 360, 0));
+        let off = QuickSettingsPosition { x: -500, y: 2000, bottom: true };
+        let r = quick_rect(Some(off), work, 1.0, 300.0);
+        assert_eq!((r.x, r.y + r.height as i32), (0, 900));
+        // 拖到一半在螢幕外就放開：記下的是夾回來之後的位置。
+        let p = quick_position(ScreenRect { x: 1500, y: 800, width: 360, height: 300 }, work);
+        assert_eq!(p, QuickSettingsPosition { x: 1600 - 360, y: 900, bottom: true });
+        // 比可用範圍還高的螢幕（很小的螢幕）：不超出。
+        let tiny = ScreenRect { x: 0, y: 0, width: 800, height: 400 };
+        let r = quick_rect(None, tiny, 1.0, 480.0);
+        assert_eq!((r.y, r.height), (0, 400));
     }
 }

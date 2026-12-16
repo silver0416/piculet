@@ -954,7 +954,8 @@ impl Seg {
     }
 
     /// 每一項等寬時，最長那一項放得下的總寬：（最長的字＋左右內距 10）× 項數＋凹槽內距 3。
-    fn fit_width(&self, window: &Window) -> f32 {
+    /// `width` 比這窄時用這個寬。
+    pub fn fit_width(&self, window: &Window) -> f32 {
         let (size, font) = if self.mono {
             (FS_XS, mono_font(WEIGHT_SEMIBOLD))
         } else {

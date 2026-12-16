@@ -31,12 +31,16 @@ pub struct WatchStatus {
     pub display_mode: DisplayMode,
     /// 監看範圍所在的螢幕（字幕定位用）。
     pub monitor: Option<MonitorInfo>,
-    /// 翻譯記憶用的是哪個應用程式（執行檔名）；沒有在用記憶時是 None。
-    pub app: Option<String>,
+    /// 開始監看時在前景的應用程式（執行檔名）；認不出來時是空字串。換記憶專案時對照的就是它。
+    pub app: String,
+    /// 翻譯記憶用的是哪個記憶專案（[`Settings::memory_project`]）；沒有在用記憶時是 None。
+    pub project: Option<String>,
     /// 暫時擷取不到畫面時的原因（目前介面語言，可直接顯示）；正常監看時是 None。
     pub paused: Option<String>,
     /// 開始到現在出現過幾句。
     pub lines: u64,
+    /// 這一輪是不是自己找出字幕（開始時的 [`Shortcut::find_subtitles`]；監看途中改了下一次開始才生效）。
+    pub find_subtitles: bool,
 }
 
 pub(super) struct Watch {
@@ -48,13 +52,17 @@ pub(super) struct Watch {
     _events: Task<()>,
     /// 等送出間隔過了再送 `pending`。
     timer: Option<Task<()>>,
-    pending: Option<Utterance>,
+    pending: Option<Heard>,
     last_sent: Option<Instant>,
     sent: VecDeque<Instant>,
     /// 畫面上那一句對應的 Session。
     active: Option<Active>,
+    /// 用覆蓋原文顯示時，畫面上該蓋哪一份譯文。
+    cover: Cover,
     memory: Memory,
-    /// 這個應用程式的翻譯記憶（跨次啟動保留）；關掉、不存檔或認不出應用程式時是 None。
+    /// 開始監看時那個應用程式的視窗標題，換記憶專案時一起記進新的專案。
+    title: String,
+    /// 這個記憶專案的翻譯記憶（跨次啟動保留）；不使用記憶或不存檔時是 None。
     profile: Option<Remembered>,
 }
 
@@ -87,6 +95,88 @@ struct Active {
     session: u64,
     seq: u64,
     source: String,
+}
+
+/// 收到的一句，加上覆蓋原文要用的各塊位置與顏色（不是用覆蓋原文顯示時是 None）。
+struct Heard {
+    utterance: Utterance,
+    blocks: Option<Vec<st_overlay::Block>>,
+}
+
+/// 用那一句辨識時的原始畫面與各行外框，算出覆蓋原文的各塊（和單次擷取同一套）。
+///
+/// 所有視窗都設了不被擷取，監看看到的是覆蓋層底下的原文，不會讀到自己蓋上去的譯文。設了
+/// `PICULET_ALLOW_CAPTURE`（拍示範圖用）時這個保護關掉了，監看會讀到自己蓋上去的譯文，當成新的一句：
+/// 這是除錯用的設定，不另外處理。
+fn overlay_blocks(utterance: &Utterance) -> Vec<st_overlay::Block> {
+    let frame = &utterance.original_frame;
+    let image = st_overlay::Image { width: frame.width, height: frame.height, bgra: &frame.data };
+    st_overlay::analyze(&image, &utterance.lines, &st_overlay::Options::default())
+}
+
+/// 記得的譯文能不能直接用、不送出。覆蓋原文要每一塊各自的譯文，只有一塊時才用得上；`blocks` 是 None＝不是覆蓋原文。
+fn reusable(cached: Option<&str>, blocks: Option<usize>) -> Option<&str> {
+    cached.filter(|_| blocks.is_none_or(|n| n == 1))
+}
+
+/// 連續翻譯用覆蓋原文時，畫面上該蓋哪一份譯文。
+///
+/// - 新的一句出現：上一句的覆蓋立刻收掉（底下的原文已經不是那一句了），新的譯文回來再蓋上去。
+/// - 同一句的補完：舊的覆蓋先留著，新的譯文回來才換掉。
+/// - 文字從畫面上消失：收掉。停止監看時整個 [`Watch`] 都不在了，一樣不蓋（[`live_shown`]）。
+#[derive(Default)]
+struct Cover {
+    /// 畫面上現在是哪一句（最後收到的）；文字從畫面上消失後是 None。
+    on_screen: Option<u64>,
+    /// 同一句補完後重送：新的譯文回來之前，先蓋著上一版。
+    held: Option<(u64, Overlay)>,
+}
+
+impl Cover {
+    /// 收到一句。換了一句（seq 變了）回傳 true：畫面上要重畫。
+    fn arrive(&mut self, seq: u64) -> bool {
+        if self.on_screen == Some(seq) {
+            return false;
+        }
+        self.on_screen = Some(seq);
+        self.held = self.held.take().filter(|(held, _)| *held == seq);
+        true
+    }
+
+    /// 第 `seq` 句從畫面上消失。是畫面上那一句才回傳 true。
+    fn clear(&mut self, seq: u64) -> bool {
+        if self.on_screen != Some(seq) {
+            return false;
+        }
+        self.on_screen = None;
+        self.held = None;
+        true
+    }
+
+    /// 同一句的補完要重送，上一版（`overlay`）要被換掉：有譯文就先留著。沒有譯文的不取代更早留著的那一版。
+    fn hold(&mut self, seq: u64, overlay: Option<Overlay>) {
+        if let Some(overlay) = overlay.filter(|o| o.translated() > 0) {
+            self.held = Some((seq, overlay));
+        }
+    }
+
+    /// 第 `seq` 句的 `overlay` 現在要不要蓋、蓋哪一份。
+    fn shown<'a>(&'a self, seq: u64, overlay: &'a Overlay) -> Option<&'a Overlay> {
+        if self.on_screen != Some(seq) {
+            return None;
+        }
+        let held = self.held.as_ref().filter(|(held, _)| *held == seq).map(|(_, o)| o);
+        match held {
+            Some(held) if overlay.translated() == 0 => Some(held),
+            _ => Some(overlay),
+        }
+    }
+}
+
+/// 連續翻譯送出的那一筆（第 `seq` 句；不是畫面上那一輪的句子是 None）現在要蓋什麼。
+/// `cover` 是 None＝已經停止監看：一律不蓋。
+fn live_shown<'a>(cover: Option<&'a Cover>, seq: Option<u64>, overlay: &'a Overlay) -> Option<&'a Overlay> {
+    cover?.shown(seq?, overlay)
 }
 
 impl Drop for Watch {
@@ -186,6 +276,35 @@ impl AppState {
         self.watch.as_ref().map(|w| &w.status).or(self.preview_watch.as_ref())
     }
 
+    /// 覆蓋層現在要畫的內容。單次擷取就是目前這一筆的；連續翻譯送出的要看畫面上是不是還是那一句（[`Cover`]）。
+    pub fn shown_overlay(&self) -> Option<&Overlay> {
+        let s = self.current.as_ref()?;
+        let overlay = s.overlay.as_ref()?;
+        if !s.continuous {
+            return Some(overlay);
+        }
+        match self.watch.as_ref() {
+            Some(watch) => {
+                let seq = watch.active.as_ref().filter(|a| a.session == s.id).map(|a| a.seq);
+                live_shown(Some(&watch.cover), seq, overlay)
+            }
+            // 預覽沒有真的在監看：照樣蓋。
+            None if self.preview_watch.is_some() => Some(overlay),
+            None => live_shown(None, None, overlay),
+        }
+    }
+
+    /// 這一輪監看現在該用的設定：監看途中設定可能被改，每一句都照當下的。
+    /// 快捷鍵被刪掉、不再連續翻譯或換了範圍時是 None（要停止）。
+    fn watch_plan(&self) -> Option<CapturePlan> {
+        let watch = self.watch.as_ref()?;
+        let shortcut = self
+            .settings
+            .shortcut(&watch.status.shortcut_id)
+            .filter(|s| s.watches() && s.fixed_region.map(screen_rect) == Some(watch.rect))?;
+        Some(CapturePlan::shortcut(&self.settings, shortcut))
+    }
+
     /// 停止連續翻譯。正在翻的那一句照常完成。
     pub fn stop_watch(&mut self, cx: &mut Context<Self>) {
         if self.watch.take().is_some() {
@@ -222,10 +341,17 @@ impl AppState {
         let Some(shortcut) = self.settings.shortcut(shortcut_id) else { return };
         let Some(rect) = shortcut.fixed_region.map(screen_rect) else { return };
         let display_mode = shortcut.display.unwrap_or(self.settings.display_mode);
+        let find_subtitles = shortcut.find_subtitles;
         // 換一個範圍監看，或上一輪還沒收尾：先結束。
         self.watch = None;
 
-        let profile = self.open_memory();
+        // 按下快捷鍵時在前景的應用程式就是被翻譯的那個。
+        let (app, title) = match self.foreground_app() {
+            Some(app) => (app.exe_name, app.title),
+            None => (String::new(), String::new()),
+        };
+        let project = self.settings.memory_project(&app).map(str::to_string);
+        let profile = project.as_deref().and_then(|project| self.open_memory(project, &title));
         let generation = self.next_watch;
         self.next_watch += 1;
         let engine_kind = self.settings.ocr.engine;
@@ -246,7 +372,8 @@ impl AppState {
                         }
                         OcrEngine::Paddle => st_ocr::Engine::Paddle { models_dir },
                     };
-                    let options = WatchOptions { rect, ocr, thresholds: st_watch::Thresholds::default() };
+                    let thresholds = st_watch::Thresholds::default();
+                    let options = WatchOptions { rect, ocr, thresholds, find_subtitles };
                     st_watch::start(options, move |event| {
                         let _ = tx.send_blocking(event);
                     })
@@ -265,7 +392,7 @@ impl AppState {
                 }
             }
         });
-        log::info!("連續翻譯：開始監看 {}×{}", rect.width, rect.height);
+        log::info!("連續翻譯：開始監看 {}×{}{}", rect.width, rect.height, if find_subtitles { "，自動尋找字幕" } else { "" });
         if let Some(sys) = self.system() {
             sys.set_watching(true);
         }
@@ -274,9 +401,11 @@ impl AppState {
                 shortcut_id: shortcut_id.to_string(),
                 display_mode,
                 monitor: st_platform::monitor_from_rect(rect),
-                app: profile.as_ref().map(|r| r.profile.app.clone()),
+                app,
+                project,
                 paused: None,
                 lines: 0,
+                find_subtitles,
             },
             generation,
             rect,
@@ -287,7 +416,9 @@ impl AppState {
             last_sent: None,
             sent: VecDeque::new(),
             active: None,
+            cover: Cover::default(),
             memory: Memory::default(),
+            title,
             profile,
         });
         cx.emit(AppEvent::WatchChanged);
@@ -331,10 +462,39 @@ impl AppState {
                         .map(|l| (l.x.round(), l.y.round(), l.width.round(), l.height.round()))
                         .collect::<Vec<_>>()
                 );
-                self.queue_utterance(utterance, cx)
+                // 換了一句：上一句蓋上去的譯文立刻收掉，不用等這一句送出。
+                if watch.cover.arrive(utterance.seq) {
+                    cx.notify();
+                }
+                let overlay = self.watch_plan().is_some_and(|p| p.display == DisplayMode::Overlay);
+                let blocks = overlay.then(|| overlay_blocks(&utterance));
+                if blocks.as_ref().is_some_and(Vec::is_empty) {
+                    // 沒有可以蓋的文字（例如只有數字）：這一句不蓋，也不算錯誤。還在等送出的上一句已經不在畫面上，
+                    // 譯好也沒有地方蓋，一起放棄。
+                    log::debug!("連續翻譯：第 {} 句沒有可以覆蓋的文字", utterance.seq);
+                    if let Some(watch) = self.watch.as_mut() {
+                        watch.pending = None;
+                    }
+                    return;
+                }
+                self.queue_utterance(Heard { utterance, blocks }, cx)
             }
-            // 文字消失時譯文留著：使用者可能還在讀，下一句出現就會換掉。
-            WatchEvent::Cleared { seq } => log::debug!("連續翻譯：第 {seq} 句從畫面上消失"),
+            // 字幕模式：文字消失時譯文留著，使用者可能還在讀，下一句出現就會換掉。
+            // 覆蓋原文：蓋在上面的譯文跟著收掉，不然會蓋在已經沒有字的畫面上。
+            WatchEvent::Cleared { seq } => {
+                log::debug!("連續翻譯：第 {seq} 句從畫面上消失");
+                if watch.cover.clear(seq) {
+                    // 覆蓋原文：還在等送出的就是這一句的話，譯好也沒有地方蓋了，不送。
+                    let covering = self.watch_plan().is_some_and(|p| p.display == DisplayMode::Overlay);
+                    if let Some(watch) = self.watch.as_mut()
+                        && covering
+                        && watch.pending.as_ref().is_some_and(|h| h.utterance.seq == seq)
+                    {
+                        watch.pending = None;
+                    }
+                    cx.notify();
+                }
+            }
             WatchEvent::Paused(reason) => {
                 watch.status.paused = Some(reason.to_string());
                 cx.emit(AppEvent::WatchChanged);
@@ -349,30 +509,31 @@ impl AppState {
         }
     }
 
-    fn queue_utterance(&mut self, utterance: Utterance, cx: &mut Context<Self>) {
+    fn queue_utterance(&mut self, heard: Heard, cx: &mut Context<Self>) {
         let Some(watch) = self.watch.as_mut() else { return };
         let generation = watch.generation;
+        let cached = watch.memory.cached(&heard.utterance.text);
         let wait = match watch.last_sent {
             // 記得譯文的句子不用送出，不必等。
-            Some(_) if watch.memory.cached(&utterance.text).is_some() => Duration::ZERO,
+            Some(_) if reusable(cached, heard.blocks.as_ref().map(Vec::len)).is_some() => Duration::ZERO,
             Some(at) => MIN_SEND_INTERVAL.saturating_sub(at.elapsed()),
             None => Duration::ZERO,
         };
         if wait.is_zero() {
             watch.timer = None;
             watch.pending = None;
-            return self.send_utterance(utterance, cx);
+            return self.send_utterance(heard, cx);
         }
         // 還在等的那一句被新的取代：只有停下來的那一句會送出。
-        watch.pending = Some(utterance);
+        watch.pending = Some(heard);
         if watch.timer.is_none() {
             watch.timer = Some(cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
                 cx.background_executor().timer(wait).await;
                 this.update(cx, |this, cx| {
                     let Some(watch) = this.watch.as_mut().filter(|w| w.generation == generation) else { return };
                     watch.timer = None;
-                    if let Some(utterance) = watch.pending.take() {
-                        this.send_utterance(utterance, cx);
+                    if let Some(heard) = watch.pending.take() {
+                        this.send_utterance(heard, cx);
                     }
                 })
                 .ok();
@@ -380,24 +541,32 @@ impl AppState {
         }
     }
 
-    fn send_utterance(&mut self, utterance: Utterance, cx: &mut Context<Self>) {
-        let Some(watch) = self.watch.as_ref() else { return };
+    fn send_utterance(&mut self, heard: Heard, cx: &mut Context<Self>) {
         // 監看途中設定可能被改：每一句都照當下的設定。快捷鍵被刪掉、不再連續翻譯或換了範圍就停止。
-        let shortcut = self
-            .settings
-            .shortcut(&watch.status.shortcut_id)
-            .filter(|s| s.watches() && s.fixed_region.map(screen_rect) == Some(watch.rect));
-        let Some(shortcut) = shortcut else { return self.stop_watch(cx) };
-        let plan = CapturePlan::shortcut(&self.settings, shortcut);
+        let Some(plan) = self.watch_plan() else { return self.stop_watch(cx) };
+        let Heard { utterance, blocks } = heard;
+        // 收到之後才改成覆蓋原文（或改掉）：照送出時的設定。
+        let blocks = match plan.display {
+            DisplayMode::Overlay => Some(blocks.unwrap_or_else(|| overlay_blocks(&utterance))),
+            _ => None,
+        };
+        if blocks.as_ref().is_some_and(Vec::is_empty) {
+            return;
+        }
         let translator = Translator::from_model(&plan.model);
-        let prompt = self.settings.presets.iter().find(|p| p.id == plan.preset_id).map(|p| self.settings.render_prompt(p));
+        // 覆蓋原文不用使用者選的提示詞，固定只做翻譯：換過顯示方式，先前的譯文就不能再拿來用。
+        let prompt = match plan.display {
+            DisplayMode::Overlay => Some("[overlay]".to_string()),
+            _ => self.settings.presets.iter().find(|p| p.id == plan.preset_id).map(|p| self.settings.render_prompt(p)),
+        };
         let signature = format!("{}\n{}\n{}", plan.model, self.settings.target_language, prompt.unwrap_or_default());
         let engine = self.settings.ocr.engine;
         let monitor = st_platform::monitor_from_rect(utterance.rect);
 
         let Some(watch) = self.watch.as_mut() else { return };
+        watch.status.display_mode = plan.display;
         watch.memory.retarget(signature);
-        let cached = watch.memory.cached(&utterance.text).map(str::to_string);
+        let cached = reusable(watch.memory.cached(&utterance.text), blocks.as_ref().map(Vec::len)).map(str::to_string);
         // 翻譯服務一次只收一句，前文與記憶都用不上。
         let context = if translator.is_none() { watch.memory.context(utterance.seq) } else { None };
         let recalled = match watch.profile.as_mut().filter(|_| translator.is_none() && cached.is_none()) {
@@ -425,18 +594,22 @@ impl AppState {
         }
         // 台詞內容和截圖一樣不寫進記錄檔。
         log::info!(
-            "連續翻譯：第 {} 句（修訂 {}）、{} 字{}",
+            "連續翻譯：第 {} 句（修訂 {}）、{} 字{}{}",
             utterance.seq,
             utterance.revision,
             utterance.text.chars().count(),
+            blocks.as_ref().map(|b| format!("、覆蓋 {} 塊", b.len())).unwrap_or_default(),
             if cached.is_some() { "，沿用先前的譯文" } else if over_limit { "，已達上限" } else { "" }
         );
-        // 同一句的補完：直接取代畫面上那半句，半句不留在記錄裡。
+        // 同一句的補完：直接取代畫面上那半句，半句不留在記錄裡。覆蓋原文時半句的譯文先蓋著，新的回來再換。
         let completes = watch.active.as_ref().filter(|a| a.seq == utterance.seq).map(|a| a.session);
         if completes.is_some() && self.current.as_ref().map(|s| s.id) == completes
             && let Some(mut half) = self.current.take()
         {
             half.stop();
+            if let Some(watch) = self.watch.as_mut() {
+                watch.cover.hold(utterance.seq, half.overlay.take());
+            }
         }
 
         let ocr = OcrInfo {
@@ -449,17 +622,15 @@ impl AppState {
             chosen: 0,
             choice: None,
         };
-        let reuse = ReusedShot { ocr: Some(ocr), ..ReusedShot::default() };
+        let overlay = blocks.map(|blocks| Overlay::new(utterance.rect, blocks));
+        let reuse = ReusedShot { ocr: Some(ocr), overlay, continuous: true, ..ReusedShot::default() };
         let id = self.begin_session(plan, monitor, Some(reuse), cx);
-        if let Some(s) = self.current.as_mut().filter(|s| s.id == id) {
-            s.continuous = true;
-        }
         if let Some(watch) = self.watch.as_mut() {
             watch.active = Some(Active { session: id, seq: utterance.seq, source: utterance.text });
         }
         if let Some(text) = cached {
             let Some(s) = self.current.as_mut().filter(|s| s.id == id) else { return };
-            s.text = text;
+            s.fill_cached(text);
             s.first_token_at = Some(Instant::now());
             s.phase = Phase::Done;
             s.finished_at = Some(Instant::now());
@@ -510,7 +681,7 @@ impl AppState {
         st_memory::Store::open(Settings::memory_dir()).map_err(|e| log::warn!("翻譯記憶無法開啟：{e}")).ok()
     }
 
-    /// 有翻譯記憶的應用程式，最近更新的在前。會讀磁碟：打開頁面或內容變動時呼叫，不要每次重繪都呼叫。
+    /// 所有記憶專案，最近更新的在前。會讀磁碟：打開頁面或內容變動時呼叫，不要每次重繪都呼叫。
     pub fn memory_profiles(&self) -> Vec<st_memory::ProfileInfo> {
         if !self.persist {
             let info = |p: &st_memory::Profile| st_memory::ProfileInfo {
@@ -520,7 +691,9 @@ impl AppState {
                 characters: p.characters.len(),
                 updated_at: p.updated_at,
             };
-            return self.preview_memory.iter().map(info).collect();
+            let mut list: Vec<_> = self.preview_memory.iter().map(info).collect();
+            list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.app.cmp(&b.app)));
+            return list;
         }
         let mut list = self.memory_store().and_then(|store| store.list().ok()).unwrap_or_default();
         // 正在連續翻譯的那一份以記憶體裡的為準：第一次翻譯還沒存過檔，或有還沒寫進去的變動。
@@ -531,19 +704,19 @@ impl AppState {
                 title: p.title.clone(),
                 terms: p.terms.len(),
                 characters: p.characters.len(),
-                updated_at: p.updated_at.max(list.iter().find(|i| i.app.eq_ignore_ascii_case(&p.app)).map_or(0, |i| i.updated_at)),
+                updated_at: p.updated_at.max(list.iter().find(|i| same_name(&i.app, &p.app)).map_or(0, |i| i.updated_at)),
             };
-            list.retain(|i| !i.app.eq_ignore_ascii_case(&p.app));
+            list.retain(|i| !same_name(&i.app, &p.app));
             list.push(info);
         }
         list.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then_with(|| a.app.cmp(&b.app)));
         list
     }
 
-    /// 某個應用程式的翻譯記憶。正在連續翻譯它時是記憶體裡最新的那一份。
+    /// 某個記憶專案的翻譯記憶。正在連續翻譯用它時是記憶體裡最新的那一份。
     pub fn memory_profile(&self, app: &str) -> Option<st_memory::Profile> {
         if !self.persist {
-            return self.preview_memory.iter().find(|p| p.app.eq_ignore_ascii_case(app)).cloned();
+            return self.preview_memory.iter().find(|p| same_name(&p.app, app)).cloned();
         }
         if let Some(live) = self.live_memory(app) {
             return Some(live.profile.clone());
@@ -557,7 +730,7 @@ impl AppState {
     pub fn save_memory_profile(&mut self, mut profile: st_memory::Profile, cx: &mut Context<Self>) -> std::io::Result<()> {
         profile.enforce_limits();
         if !self.persist {
-            match self.preview_memory.iter_mut().find(|p| p.app.eq_ignore_ascii_case(&profile.app)) {
+            match self.preview_memory.iter_mut().find(|p| same_name(&p.app, &profile.app)) {
                 Some(existing) => *existing = profile,
                 None => self.preview_memory.push(profile),
             }
@@ -570,7 +743,7 @@ impl AppState {
         }
         // 正在連續翻譯這個應用程式：下一句就用改過的內容。
         let app = profile.app.clone();
-        if let Some(live) = self.watch.as_mut().and_then(|w| w.profile.as_mut()).filter(|r| r.profile.app.eq_ignore_ascii_case(&app)) {
+        if let Some(live) = self.watch.as_mut().and_then(|w| w.profile.as_mut()).filter(|r| same_name(&r.profile.app, &app)) {
             live.profile = profile;
             // 沒寫成功的留到停止監看時再試一次。
             live.dirty = saved.is_err();
@@ -579,13 +752,19 @@ impl AppState {
         saved
     }
 
-    /// 刪掉某個應用程式的翻譯記憶。正在連續翻譯它時，這一輪改用空白的記憶重新開始。
+    /// 刪掉某個記憶專案，對照到它的應用程式也一起拿掉（之後照預設規則）。
+    /// 正在連續翻譯用它時，這一輪改用預設規則的專案；還是它（以執行檔名為鍵的專案）就從空白重新開始。
     pub fn delete_memory(&mut self, app: &str, cx: &mut Context<Self>) {
+        if self.settings.unbind_project(app) {
+            self.schedule_save(cx);
+            cx.emit(AppEvent::SettingsChanged);
+        }
         if !self.persist {
-            self.preview_memory.retain(|p| !p.app.eq_ignore_ascii_case(app));
+            self.preview_memory.retain(|p| !same_name(&p.app, app));
+            self.retarget_watch_memory(cx);
             return cx.notify();
         }
-        if let Some(live) = self.watch.as_mut().and_then(|w| w.profile.as_mut()).filter(|r| r.profile.app.eq_ignore_ascii_case(app)) {
+        if let Some(live) = self.watch.as_mut().and_then(|w| w.profile.as_mut()).filter(|r| same_name(&r.profile.app, app)) {
             let title = std::mem::take(&mut live.profile.title);
             live.profile = st_memory::Profile::new(app);
             live.profile.title = title;
@@ -597,6 +776,87 @@ impl AppState {
         {
             log::warn!("翻譯記憶刪除失敗：{e}");
         }
+        self.retarget_watch_memory(cx);
+        cx.notify();
+    }
+
+    /// 「目前的應用程式」：連續翻譯中是開始時記下的那個，否則是現在在前景的（Piculet 自己在前景時是前一個）。
+    /// 認不出來時是空字串。
+    pub fn current_app(&self) -> String {
+        match self.watching() {
+            Some(watch) => watch.app.clone(),
+            None => self.foreground_app().map(|app| app.exe_name).unwrap_or_default(),
+        }
+    }
+
+    /// 在前景的應用程式。預覽與測試不看真的視窗，用 [`AppState::preview_set_app`] 設的。
+    pub(super) fn foreground_app(&self) -> Option<st_platform::AppIdentity> {
+        if self.persist {
+            return st_platform::foreground_app();
+        }
+        let exe_name = self.preview_app.clone()?;
+        Some(st_platform::AppIdentity { title: String::new(), exe_name })
+    }
+
+    /// 讓 `app`（執行檔名；空字串＝認不出來的應用程式）改用 `project`（None＝不使用記憶），寫進設定。
+    /// 連續翻譯正在翻這個應用程式時立刻換：舊的專案有變動先存檔、取消進行中的更新、載入新的。
+    /// 這一輪的前文與譯文快取不受影響。
+    pub fn switch_memory_project(&mut self, app: &str, project: Option<&str>, cx: &mut Context<Self>) {
+        self.settings.bind_memory(app, project.unwrap_or_default());
+        self.schedule_save(cx);
+        if self.watching().is_some_and(|w| same_name(&w.app, app)) {
+            self.retarget_watch_memory(cx);
+        }
+        cx.emit(AppEvent::SettingsChanged);
+        cx.notify();
+    }
+
+    /// 建立一個空的記憶專案。名稱不能用或寫不進磁碟時回傳原因，成功時回傳專案的鍵。
+    pub fn create_memory_project(&mut self, name: &str, cx: &mut Context<Self>) -> Result<String, NewProjectError> {
+        let key = st_memory::project_name(name).map_err(|e| match e {
+            st_memory::ProjectNameError::Empty => NewProjectError::Empty,
+            st_memory::ProjectNameError::TooLong => NewProjectError::TooLong,
+        })?;
+        if self.memory_profiles().iter().any(|p| same_name(&p.app, &key)) {
+            return Err(NewProjectError::Taken);
+        }
+        let mut profile = st_memory::Profile::new(key.clone());
+        profile.updated_at = unix_now();
+        self.save_memory_profile(profile, cx).map_err(|e| NewProjectError::Io(e.to_string()))?;
+        Ok(key)
+    }
+
+    /// 連續翻譯的記憶專案照目前的設定重新決定；和原本的不同就換過去，並通知畫面。
+    fn retarget_watch_memory(&mut self, cx: &mut Context<Self>) {
+        let Some(status) = self.watching() else { return };
+        let project = self.settings.memory_project(&status.app).map(str::to_string);
+        let unchanged = match (&project, &status.project) {
+            (Some(a), Some(b)) => same_name(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        match self.watch.as_mut() {
+            Some(watch) => {
+                if let Some(old) = watch.profile.take() {
+                    close_project(old);
+                }
+                let title = watch.title.clone();
+                let profile = project.as_deref().and_then(|p| self.open_memory(p, &title));
+                let Some(watch) = self.watch.as_mut() else { return };
+                watch.profile = profile;
+                watch.status.project = project;
+            }
+            None => {
+                if let Some(preview) = self.preview_watch.as_mut() {
+                    preview.project = project;
+                }
+            }
+        }
+        log::info!("連續翻譯：換記憶專案");
+        cx.emit(AppEvent::WatchChanged);
         cx.notify();
     }
 
@@ -610,7 +870,7 @@ impl AppState {
     }
 
     fn live_memory(&self, app: &str) -> Option<&Remembered> {
-        self.watch.as_ref().and_then(|w| w.profile.as_ref()).filter(|r| r.profile.app.eq_ignore_ascii_case(app))
+        self.watch.as_ref().and_then(|w| w.profile.as_ref()).filter(|r| same_name(&r.profile.app, app))
     }
 
     /// 預覽用：假的翻譯記憶。
@@ -628,13 +888,12 @@ impl AppState {
         self.preview_memory_error = Some(std::io::Error::other("preview: memory could not be saved"));
     }
 
-    /// 這次監看要用的翻譯記憶：依按下快捷鍵時在前景的應用程式（就是被翻譯的那個）。
-    fn open_memory(&self) -> Option<Remembered> {
+    /// 連續翻譯要用的記憶專案：還沒有的從空白開始（翻完第一批句子才存檔）。`title` 是被翻譯的視窗標題。
+    fn open_memory(&self, project: &str, title: &str) -> Option<Remembered> {
         // 預覽與測試不讀寫使用者的資料。
-        if !self.persist || !self.settings.auto_memory {
+        if !self.persist {
             return None;
         }
-        let app = st_platform::foreground_app()?;
         let store = match st_memory::Store::open(Settings::memory_dir()) {
             Ok(store) => store,
             Err(e) => {
@@ -642,13 +901,7 @@ impl AppState {
                 return None;
             }
         };
-        let mut profile = store.load(&app.exe_name);
-        if profile.app.is_empty() {
-            profile = st_memory::Profile::new(app.exe_name);
-        }
-        profile.title = app.title;
-        log::info!("翻譯記憶：{} 筆術語、{} 個角色", profile.terms.len(), profile.characters.len());
-        Some(Remembered { store, profile, since_update: 0, updating: None, dirty: false })
+        Some(open_project(store, project, title))
     }
 
     /// 請模型從最近翻完的台詞整理出新的術語、角色與情境摘要。在背景進行，不影響下一句。
@@ -662,6 +915,8 @@ impl AppState {
             return;
         };
         let Some(remembered) = watch.profile.as_mut() else { return };
+        // 結果回來時要確認還是同一個專案（中途可能換過）。
+        let project = remembered.profile.app.clone();
         let recent: Vec<st_memory::Line> = watch
             .memory
             .lines
@@ -709,19 +964,66 @@ impl AppState {
             .ok();
         let task = cx.spawn(async move |this: WeakEntity<Self>, cx: &mut AsyncApp| {
             if let Ok(result) = rx.recv().await {
-                this.update(cx, |this, cx| this.on_memory_updated(generation, result, cx)).ok();
+                this.update(cx, |this, cx| this.on_memory_updated(generation, &project, result, cx)).ok();
             }
         });
         remembered.updating = Some((cancel, task));
     }
 
-    fn on_memory_updated(&mut self, generation: u64, result: Result<String, OpenRouterError>, cx: &mut Context<Self>) {
+    fn on_memory_updated(
+        &mut self,
+        generation: u64,
+        project: &str,
+        result: Result<String, OpenRouterError>,
+        cx: &mut Context<Self>,
+    ) {
         let Some(watch) = self.watch.as_mut().filter(|w| w.generation == generation) else { return };
         let Some(remembered) = watch.profile.as_mut() else { return };
-        remembered.updating = None;
+        if !apply_memory_update(remembered, project, result, unix_now()) {
+            return;
+        }
+        cx.notify();
+    }
+}
+
+/// 不再用這個記憶專案：進行中的更新取消（結果回來時也會因為專案不同被丟掉），有變動才存檔。
+fn close_project(mut old: Remembered) {
+    if let Some((cancel, _)) = old.updating.take() {
+        cancel.store(true, Ordering::SeqCst);
+    }
+    old.save();
+}
+
+/// 載入一個記憶專案（還沒有的是空白的），記下現在翻譯的視窗標題。
+fn open_project(store: st_memory::Store, project: &str, title: &str) -> Remembered {
+    let mut profile = store.load(project);
+    if profile.app.is_empty() {
+        profile = st_memory::Profile::new(project);
+    }
+    if !title.trim().is_empty() {
+        profile.title = title.to_string();
+    }
+    log::info!("翻譯記憶：{} 筆術語、{} 個角色", profile.terms.len(), profile.characters.len());
+    Remembered { store, profile, since_update: 0, updating: None, dirty: false }
+}
+
+/// 套用模型整理出的記憶更新。`project` 是開始整理時的專案：中途換了專案，結果就丟掉，不寫進新的專案。
+/// 有改到內容並存檔時回傳 `true`。
+fn apply_memory_update(
+    remembered: &mut Remembered,
+    project: &str,
+    result: Result<String, OpenRouterError>,
+    now: u64,
+) -> bool {
+    if !same_name(&remembered.profile.app, project) {
+        log::info!("翻譯記憶：整理期間換了專案，丟掉這次的結果");
+        return false;
+    }
+    remembered.updating = None;
+    {
         // 更新失敗不打擾使用者：翻譯照常，下一輪再試。
         match result.map_err(|e| e.to_string()).and_then(|reply| {
-            st_memory::apply_extraction(&mut remembered.profile, &reply, unix_now()).map_err(|e| e.to_string())
+            st_memory::apply_extraction(&mut remembered.profile, &reply, now).map_err(|e| e.to_string())
         }) {
             Ok(changes) => {
                 log::info!(
@@ -734,9 +1036,62 @@ impl AppState {
                 );
                 remembered.dirty = true;
                 remembered.save();
-                cx.notify();
+                true
             }
-            Err(e) => log::warn!("翻譯記憶更新失敗：{e}"),
+            Err(e) => {
+                log::warn!("翻譯記憶更新失敗：{e}");
+                false
+            }
+        }
+    }
+}
+
+/// 新增記憶專案失敗的原因。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NewProjectError {
+    /// 沒有名稱。
+    Empty,
+    /// 名稱太長。
+    TooLong,
+    /// 已經有同名的專案（不分大小寫）。
+    Taken,
+    /// 寫不進磁碟。
+    Io(String),
+}
+
+impl NewProjectError {
+    /// 顯示在名稱欄位下方的說明（目前介面語言）。
+    pub fn message(&self) -> String {
+        match self {
+            NewProjectError::Empty => tr!(
+                zh_tw: "請輸入專案名稱",
+                zh_cn: "请输入项目名称",
+                ja: "プロジェクト名を入力してください",
+                en: "Enter a project name",
+            )
+            .into(),
+            NewProjectError::TooLong => {
+                let max = st_memory::MAX_PROJECT_NAME_CHARS;
+                tr!(
+                    zh_tw: format!("名稱最多 {max} 個字"),
+                    zh_cn: format!("名称最多 {max} 个字"),
+                    ja: format!("名前は {max} 文字以内で入力してください"),
+                    en: format!("Use at most {max} characters"),
+                )
+            }
+            NewProjectError::Taken => tr!(
+                zh_tw: "已有同名的記憶專案",
+                zh_cn: "已有同名的记忆项目",
+                ja: "同じ名前のメモリプロジェクトがすでにあります",
+                en: "A memory project with this name already exists",
+            )
+            .into(),
+            NewProjectError::Io(e) => tr!(
+                zh_tw: format!("無法儲存：{e}"),
+                zh_cn: format!("无法保存：{e}"),
+                ja: format!("保存できません：{e}"),
+                en: format!("Couldn't save: {e}"),
+            ),
         }
     }
 }
@@ -744,6 +1099,98 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 測試用的暫存資料夾，結束時刪掉。不碰使用者的資料。
+    struct TempDir(std::path::PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            use std::sync::atomic::AtomicU64;
+            static COUNTER: AtomicU64 = AtomicU64::new(0);
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!("piculet-watch-test-{}-{id}-{label}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            Self(dir)
+        }
+
+        fn store(&self) -> st_memory::Store {
+            st_memory::Store::open(&self.0).unwrap()
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    const REPLY: &str = r#"{"terms": [{"source": "霧笛", "target": "霧號", "note": ""}], "characters": [], "summary": "抵達燈塔。"}"#;
+
+    #[test]
+    fn switching_saves_the_old_project_only_when_it_changed_and_cancels_its_update() {
+        let dir = TempDir::new("switch");
+        // 沒有變動：不寫檔（不會替沒用過的專案留下空檔案）。
+        let clean = open_project(dir.store(), "Game.exe", "標題");
+        assert_eq!((clean.since_update, clean.profile.title.as_str()), (0, "標題"));
+        close_project(clean);
+        assert!(dir.store().list().unwrap().is_empty());
+
+        // 有變動：存檔；進行中的更新被取消。
+        let mut dirty = open_project(dir.store(), "Game.exe", "標題");
+        dirty.profile.summary = "改過".into();
+        dirty.dirty = true;
+        dirty.since_update = 5;
+        let cancel = Arc::new(AtomicBool::new(false));
+        dirty.updating = Some((cancel.clone(), Task::ready(())));
+        close_project(dirty);
+        assert!(cancel.load(Ordering::SeqCst));
+        assert_eq!(dir.store().load("Game.exe").summary, "改過");
+
+        // 再換回來：讀到存下的內容，計數從 0 開始；沒有新標題時保留原本的。
+        let again = open_project(dir.store(), "game.exe", " ");
+        assert_eq!(again.profile.summary, "改過");
+        assert_eq!(again.profile.title, "標題");
+        assert_eq!(again.since_update, 0);
+    }
+
+    #[test]
+    fn a_memory_update_for_another_project_is_dropped() {
+        let dir = TempDir::new("key-check");
+        // 開始整理時是「舊專案」，回來時已經換成「新專案」：丟掉，不寫進新的。
+        let mut current = open_project(dir.store(), "新專案", "");
+        let cancel = Arc::new(AtomicBool::new(false));
+        current.updating = Some((cancel, Task::ready(())));
+        assert!(!apply_memory_update(&mut current, "舊專案", Ok(REPLY.into()), 10));
+        assert!(current.profile.terms.is_empty());
+        assert!(current.updating.is_some(), "新專案自己的更新不受影響");
+        assert!(dir.store().list().unwrap().is_empty());
+
+        // 同一個專案（大小寫不同也算）：套用並存檔。
+        assert!(apply_memory_update(&mut current, "新專案", Ok(REPLY.into()), 10));
+        assert_eq!(current.profile.terms.len(), 1);
+        assert!(current.updating.is_none());
+        assert!(!current.dirty);
+        assert_eq!(dir.store().load("新專案").terms.len(), 1);
+        let mut upper = open_project(dir.store(), "Game.exe", "");
+        assert!(apply_memory_update(&mut upper, "GAME.EXE", Ok(REPLY.into()), 10));
+
+        // 模型回了看不懂的東西：不改、不存。
+        let mut broken = open_project(dir.store(), "壞掉", "");
+        assert!(!apply_memory_update(&mut broken, "壞掉", Ok("not json".into()), 10));
+        assert!(broken.profile.terms.is_empty());
+    }
+
+    #[test]
+    fn new_project_errors_read_naturally() {
+        st_i18n::scoped(st_i18n::Lang::ZhTw, || {
+            assert_eq!(NewProjectError::Empty.message(), "請輸入專案名稱");
+            assert_eq!(NewProjectError::TooLong.message(), "名稱最多 48 個字");
+            assert_eq!(NewProjectError::Taken.message(), "已有同名的記憶專案");
+        });
+        st_i18n::scoped(st_i18n::Lang::En, || {
+            assert_eq!(NewProjectError::Io("disk full".into()).message(), "Couldn't save: disk full");
+        });
+    }
 
     #[test]
     fn context_lists_earlier_lines_and_replaces_a_completed_half() {
@@ -801,6 +1248,150 @@ mod tests {
         memory.retarget("model-b".into());
         assert_eq!(memory.cached("同じ 台詞"), None);
         assert_eq!(memory.context(u64::MAX), None);
+    }
+
+    // ───────────────────────── 即時蓋字 ─────────────────────────
+
+    /// 一份 `blocks` 塊、前 `translated` 塊譯好的覆蓋內容。`tag` 區分是哪一版。
+    fn overlay(tag: &str, blocks: usize, translated: usize) -> Overlay {
+        let block = |i: usize| OverlayBlock {
+            x: 0.0,
+            y: i as f32 * 20.0,
+            width: 100.0,
+            height: 16.0,
+            background: [0, 0, 0],
+            foreground: [255, 255, 255],
+            font_px: 12.0,
+            bold: false,
+            align: OverlayAlign::Start,
+            lines: 1,
+            source: format!("{tag}-{i}"),
+            translation: (i < translated).then(|| format!("{tag} 譯文 {i}")),
+        };
+        Overlay {
+            rect: ScreenRect { x: 0, y: 0, width: 100, height: 100 },
+            blocks: (0..blocks).map(block).collect(),
+            showing_original: false,
+        }
+    }
+
+    #[test]
+    fn a_new_line_takes_the_old_cover_away_at_once() {
+        let mut cover = Cover::default();
+        let first = overlay("第一句", 1, 1);
+        assert!(cover.arrive(1));
+        assert_eq!(cover.shown(1, &first), Some(&first));
+        // 同一句再收到一次（例如補完）：不用重畫。
+        assert!(!cover.arrive(1));
+        // 第二句出現：還在翻（或還在等送出間隔）的第一句不再蓋，就算它的譯文之後才回來也一樣。
+        assert!(cover.arrive(2));
+        assert_eq!(cover.shown(1, &first), None);
+        // 第二句的譯文還沒回來：那一份什麼都沒譯好，蓋了等於沒蓋；回來了就蓋上去。
+        let second = overlay("第二句", 2, 0);
+        assert_eq!(cover.shown(2, &second).map(Overlay::translated), Some(0));
+        let second = overlay("第二句", 2, 1);
+        assert_eq!(cover.shown(2, &second), Some(&second));
+    }
+
+    #[test]
+    fn a_completed_line_keeps_the_old_cover_until_its_translation_arrives() {
+        let mut cover = Cover::default();
+        cover.arrive(1);
+        let half = overlay("半句", 1, 1);
+        // 補完的那一版送出，半句被換掉：先留著半句的譯文。
+        cover.hold(1, Some(half.clone()));
+        let full = overlay("整句", 2, 0);
+        assert_eq!(cover.shown(1, &full), Some(&half));
+        // 又補完一次，上一版還沒譯好就被換掉：繼續蓋著半句，不換成什麼都沒有的那一版。
+        cover.hold(1, Some(overlay("整句", 2, 0)));
+        assert_eq!(cover.shown(1, &full), Some(&half));
+        // 新的譯文回來了（一塊也算）：換成新的。
+        let full = overlay("整句", 2, 1);
+        assert_eq!(cover.shown(1, &full), Some(&full));
+        // 換下一句時留著的上一版一起丟掉。
+        cover.arrive(2);
+        let next = overlay("下一句", 1, 0);
+        assert_eq!(cover.shown(2, &next), Some(&next));
+        assert!(cover.held.is_none());
+    }
+
+    #[test]
+    fn cleared_text_takes_the_cover_away() {
+        let mut cover = Cover::default();
+        cover.arrive(1);
+        cover.hold(1, Some(overlay("半句", 1, 1)));
+        let line = overlay("整句", 1, 1);
+        // 別句消失（已經換過句了）：不影響畫面上這一句。
+        assert!(!cover.clear(7));
+        assert_eq!(cover.shown(1, &line), Some(&line));
+        // 畫面上這一句消失：不蓋，留著的上一版也不蓋。
+        assert!(cover.clear(1));
+        assert_eq!(cover.shown(1, &line), None);
+        assert_eq!(cover.shown(1, &overlay("整句", 1, 0)), None);
+        // 下一句出現就照常。
+        cover.arrive(2);
+        let next = overlay("下一句", 1, 1);
+        assert_eq!(cover.shown(2, &next), Some(&next));
+    }
+
+    #[test]
+    fn stopping_takes_the_cover_away() {
+        let mut cover = Cover::default();
+        cover.arrive(1);
+        let line = overlay("一句", 1, 1);
+        assert_eq!(live_shown(Some(&cover), Some(1), &line), Some(&line));
+        // 停止連續翻譯：監看（和它的 Cover）不在了，最後一句就算還在翻、之後才譯好也不蓋。
+        assert_eq!(live_shown(None, Some(1), &line), None);
+        // 不是這一輪送出的那一筆（例如被重送取代的）：不蓋。
+        assert_eq!(live_shown(Some(&cover), None, &line), None);
+    }
+
+    #[test]
+    fn a_cached_line_is_filled_without_sending_only_with_one_block() {
+        let mut memory = Memory::default();
+        memory.record(1, "こんにちは", "你好");
+        let cached = memory.cached("こんにちは");
+        // 字幕與回應視窗：記得就直接用。
+        assert_eq!(reusable(cached, None), Some("你好"));
+        // 覆蓋原文只有一塊：直接填上，不送出。
+        assert_eq!(reusable(cached, Some(1)), Some("你好"));
+        // 好幾塊：記得的是整句的譯文，分不回各塊，照常送出（也照常算送出間隔與每小時上限）。
+        assert_eq!(reusable(cached, Some(2)), None);
+        assert_eq!(reusable(memory.cached("別の台詞"), Some(1)), None);
+    }
+
+    /// 連續翻譯收到的一句：一行 `text`，外框是 `line`，畫面是深色底上幾道亮色筆畫。
+    fn utterance(text: &str) -> Utterance {
+        let (width, height) = (240u32, 48u32);
+        let mut data = [24u8, 20, 20, 255].repeat((width * height) as usize);
+        for y in 14..34 {
+            for x in (20..220).filter(|x| x % 5 < 2) {
+                let at = ((y * width + x) * 4) as usize;
+                data[at..at + 3].copy_from_slice(&[235, 235, 235]);
+            }
+        }
+        let line = st_ocr::OcrLine { text: text.into(), x: 18.0, y: 12.0, width: 204.0, height: 24.0, score: None };
+        Utterance {
+            seq: 1,
+            revision: 0,
+            text: text.into(),
+            lines: vec![line],
+            rect: ScreenRect { x: 100, y: 200, width, height },
+            captured_at: Instant::now(),
+            original_frame: Arc::new(st_ocr::BgraImage { width, height, data }),
+        }
+    }
+
+    #[test]
+    fn blocks_come_from_the_frame_the_line_was_read_from() {
+        let blocks = overlay_blocks(&utterance("Where are you going?"));
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].text, "Where are you going?");
+        // 底色取自那一句的畫面（深色），字色是亮色。
+        assert!(blocks[0].background.iter().all(|c| *c < 60), "{:?}", blocks[0].background);
+        assert!(blocks[0].foreground.iter().all(|c| *c > 180), "{:?}", blocks[0].foreground);
+        // 只有數字：沒有可以蓋的文字，這一句不蓋（不算錯誤）。
+        assert!(overlay_blocks(&utterance("120 / 360")).is_empty());
     }
 
     #[test]

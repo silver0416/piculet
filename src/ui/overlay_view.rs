@@ -4,6 +4,7 @@
 //! - 排版在 [`overlay_layout`](super::overlay_layout)。範圍跨好幾個螢幕時每個螢幕一個視窗，各畫自己那一部分（`area`）。
 //! - 譯好一塊就直接出現，不做淡入：譯文半透明地疊在原文上，兩邊都看不清楚。
 //! - 切到看原文時什麼都不畫，視窗留著，切回來不用等。
+//! - 連續翻譯時畫什麼由 [`AppState::shown_overlay`] 決定：字幕換了、消失了就什麼都不畫，視窗留著等下一句。
 
 use std::rc::Rc;
 
@@ -56,7 +57,8 @@ impl OverlayView {
             return;
         }
         let state = self.state.read(cx);
-        let now = state.current.as_ref().and_then(|s| s.overlay.as_ref());
+        // 連續翻譯時不一定是目前這一筆的：換了一句就不蓋，補完的新譯文回來前蓋著上一版。
+        let now = state.shown_overlay();
         if now == self.overlay.as_deref() {
             return;
         }

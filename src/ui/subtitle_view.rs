@@ -49,7 +49,7 @@ use super::words;
 use super::{
     CONTEXT_SUBTITLE, CloseWindow, SUBTITLE_INSET_BOTTOM, SUBTITLE_INSET_SIDE, SUBTITLE_INSET_TOP, SubtitleEvent,
 };
-use crate::state::{AppState, Phase};
+use crate::state::{AppState, Phase, QuickPage};
 
 /// 面板內距。
 const PAD_X: f32 = 24.0;
@@ -765,7 +765,7 @@ impl Render for SubtitleView {
                 .border(px(FRAME_W))
                 .border_color(FRAME_YELLOW)
         });
-        // 連續翻譯用到的翻譯記憶：是哪個應用程式的，按了打開它。
+        // 連續翻譯用得到翻譯記憶時：按了打開「快捷設定」的「記憶」，換記憶專案。
         let memory = live.as_ref().and_then(|l| l.memory.clone());
         let tools_w = TOOLS_W + if memory.is_some() { TOOL_STEP } else { 0.0 };
         let tools = show_tools.then(|| {
@@ -813,14 +813,16 @@ impl Render for SubtitleView {
                         .tooltip(words::copy())
                         .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
                 )
-                .children(memory.clone().map(|app| {
+                .children(memory.clone().map(|tip| {
                     let state = self.state.clone();
                     Btn::new("sub-memory")
                         .round()
                         .small()
                         .icon(Icon::NotebookText)
-                        .tooltip(live::memory_label(&app))
-                        .on_click(move |_, _, cx| live::open_memory(&state, app.clone(), cx))
+                        .tooltip(tip)
+                        .on_click(move |_, _, cx| {
+                            state.update(cx, |s, cx| s.open_quick_settings(Some(QuickPage::Memory), cx))
+                        })
                 }))
                 .child(
                     Btn::new("sub-settings")

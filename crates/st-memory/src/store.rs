@@ -15,7 +15,7 @@ const MAX_STEM_LEN: usize = 48;
 static NEXT_TMP_ID: AtomicU64 = AtomicU64::new(0);
 
 /// 供記憶管理清單顯示的精簡摘要。
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ProfileInfo {
     pub app: String,
     pub title: String,

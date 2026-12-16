@@ -31,12 +31,14 @@ const NIN_KEYSELECT: u32 = NIN_SELECT | NINF_KEY;
 const HOTKEY_IDS: [i32; 2] = [1, 2];
 const ESCAPE_ID: i32 = 3;
 const REGION_HOTKEY_IDS: [i32; 2] = [4, 5];
-const CUSTOM_HOTKEY_IDS: RangeInclusive<i32> = 6..=0xbfff;
+const QUICK_HOTKEY_IDS: [i32; 2] = [6, 7];
+const CUSTOM_HOTKEY_IDS: RangeInclusive<i32> = 8..=0xbfff;
 const MENU_CAPTURE: u32 = 1;
 const MENU_SETTINGS: u32 = 2;
 const MENU_QUIT: u32 = 3;
 const MENU_UPDATE: u32 = 4;
 const MENU_STOP_WATCH: u32 = 5;
+const MENU_QUICK_SETTINGS: u32 = 6;
 
 type HotkeyResult = Result<(), PlatformError>;
 type Reply<T> = mpsc::Sender<Result<T, PlatformError>>;
@@ -44,6 +46,7 @@ type Reply<T> = mpsc::Sender<Result<T, PlatformError>>;
 enum Action {
     SetHotkey(Option<Hotkey>),
     SetRegionHotkey(Option<Hotkey>),
+    SetQuickHotkey(Option<Hotkey>),
     SetEscape(bool),
     Tooltip(String),
     SetUpdate(Option<String>),
@@ -125,6 +128,15 @@ impl Service {
             return Err(PlatformError::HotkeyInUse(key.to_string()));
         }
         self.call(Action::SetRegionHotkey(hotkey))
+    }
+
+    pub(crate) fn set_quick_hotkey(&self, hotkey: Option<Hotkey>) -> Result<(), PlatformError> {
+        if let Some(key) = hotkey
+            && !hotkey::is_valid(key)
+        {
+            return Err(PlatformError::InvalidHotkey(key.to_string()));
+        }
+        self.call(Action::SetQuickHotkey(hotkey))
     }
 
     pub(crate) fn set_custom_hotkeys(&self, hotkeys: &[Hotkey]) -> Vec<HotkeyResult> {
@@ -242,6 +254,7 @@ struct State {
     open_settings: u32,
     hotkey: RegisteredHotkey,
     region_hotkey: RegisteredHotkey,
+    quick_hotkey: RegisteredHotkey,
     custom_hotkeys: RefCell<CustomHotkeys>,
     escape: Cell<bool>,
     quit_requested: Cell<bool>,
@@ -366,7 +379,7 @@ impl CustomHotkeys {
     fn replace(
         &mut self,
         hotkeys: &[Hotkey],
-        builtins: [Option<Hotkey>; 2],
+        builtins: [Option<Hotkey>; 3],
         mut register: impl FnMut(i32, Hotkey) -> bool,
         mut unregister: impl FnMut(i32) -> bool,
     ) -> Vec<HotkeyResult> {
@@ -423,18 +436,25 @@ impl CustomHotkeys {
 }
 
 impl State {
+    fn builtin_hotkeys(&self) -> [&RegisteredHotkey; 3] {
+        [&self.hotkey, &self.region_hotkey, &self.quick_hotkey]
+    }
+
+    /// 換掉三個內建快捷鍵之一。和另外兩個、或任一個自訂快捷鍵相同時不註冊。
     fn replace_hotkey(
         &self,
         hwnd: HWND,
         binding: &RegisteredHotkey,
-        other: &RegisteredHotkey,
         key: Option<Hotkey>,
     ) -> Result<(), PlatformError> {
-        if let Some(key) = key
-            && (Some(key) == other.key()
-                || self.custom_hotkeys.borrow().bindings.contains_key(&key))
-        {
-            return Err(PlatformError::HotkeyInUse(key.to_string()));
+        if let Some(key) = key {
+            let taken_by_builtin = self
+                .builtin_hotkeys()
+                .into_iter()
+                .any(|other| !std::ptr::eq(other, binding) && other.key() == Some(key));
+            if taken_by_builtin || self.custom_hotkeys.borrow().bindings.contains_key(&key) {
+                return Err(PlatformError::HotkeyInUse(key.to_string()));
+            }
         }
         binding.replace(hwnd, key)
     }
@@ -442,7 +462,7 @@ impl State {
     fn replace_custom_hotkeys(&self, hwnd: HWND, hotkeys: &[Hotkey]) -> Vec<HotkeyResult> {
         self.custom_hotkeys.borrow_mut().replace(
             hotkeys,
-            [self.hotkey.key(), self.region_hotkey.key()],
+            self.builtin_hotkeys().map(RegisteredHotkey::key),
             |id, key| register_hotkey(hwnd, id, key),
             |id| unsafe { UnregisterHotKey(hwnd, id) != 0 },
         )
@@ -498,12 +518,9 @@ impl State {
 
     fn run_action(&self, hwnd: HWND, action: Action) -> Result<(), PlatformError> {
         match action {
-            Action::SetHotkey(key) => {
-                self.replace_hotkey(hwnd, &self.hotkey, &self.region_hotkey, key)
-            }
-            Action::SetRegionHotkey(key) => {
-                self.replace_hotkey(hwnd, &self.region_hotkey, &self.hotkey, key)
-            }
+            Action::SetHotkey(key) => self.replace_hotkey(hwnd, &self.hotkey, key),
+            Action::SetRegionHotkey(key) => self.replace_hotkey(hwnd, &self.region_hotkey, key),
+            Action::SetQuickHotkey(key) => self.replace_hotkey(hwnd, &self.quick_hotkey, key),
             Action::SetEscape(enabled) => self.set_escape(hwnd, enabled),
             Action::Tooltip(text) => self.tray.set_tooltip(hwnd, &text),
             Action::SetUpdate(version) => {
@@ -566,6 +583,7 @@ fn run_service(
         state.events.close();
         let _ = state.hotkey.replace(hwnd, None);
         let _ = state.region_hotkey.replace(hwnd, None);
+        let _ = state.quick_hotkey.replace(hwnd, None);
         state.replace_custom_hotkeys(hwnd, &[]);
         let _ = state.set_escape(hwnd, false);
         state.tray.remove(hwnd);
@@ -620,6 +638,7 @@ fn create_service(
             open_settings,
             hotkey: RegisteredHotkey::new(HOTKEY_IDS),
             region_hotkey: RegisteredHotkey::new(REGION_HOTKEY_IDS),
+            quick_hotkey: RegisteredHotkey::new(QUICK_HOTKEY_IDS),
             custom_hotkeys: RefCell::new(CustomHotkeys::new()),
             escape: Cell::new(false),
             quit_requested: Cell::new(false),
@@ -686,6 +705,9 @@ unsafe extern "system" fn window_proc(
             }
             WM_HOTKEY if state.region_hotkey.matches(wparam, lparam) => {
                 state.send(SystemEvent::RegionHotkeyPressed)
+            }
+            WM_HOTKEY if state.quick_hotkey.matches(wparam, lparam) => {
+                state.send(SystemEvent::QuickSettingsHotkeyPressed)
             }
             WM_HOTKEY => {
                 let Some(key) = state.custom_hotkeys.borrow().pressed(wparam, lparam) else {
@@ -1003,6 +1025,17 @@ fn create_tray_menu(version: Option<&str>, watching: bool) -> HMENU {
             AppendMenuW(
                 menu,
                 MF_STRING,
+                MENU_QUICK_SETTINGS as usize,
+                tr!(
+                    zh_tw: w!("快捷設定"),
+                    zh_cn: w!("快捷设置"),
+                    ja: w!("クイック設定"),
+                    en: w!("Quick settings"),
+                ),
+            );
+            AppendMenuW(
+                menu,
+                MF_STRING,
                 MENU_SETTINGS as usize,
                 tr!(
                     zh_tw: w!("開啟設定"),
@@ -1050,6 +1083,7 @@ fn tray_menu(hwnd: HWND, x: i32, y: i32, version: Option<&str>, watching: bool) 
             MENU_UPDATE => Some(SystemEvent::OpenUpdate),
             MENU_STOP_WATCH => Some(SystemEvent::StopWatch),
             MENU_CAPTURE => Some(SystemEvent::CaptureNow),
+            MENU_QUICK_SETTINGS => Some(SystemEvent::OpenQuickSettings),
             MENU_SETTINGS => Some(SystemEvent::OpenSettings),
             MENU_QUIT => Some(SystemEvent::Quit),
             _ => {
@@ -1131,15 +1165,18 @@ mod tests {
     #[test]
     fn rebuilds_tray_menu_in_current_language() {
         for (lang, labels) in [
-            (Lang::ZhTw, ["立即擷取", "開啟設定", "結束"]),
-            (Lang::ZhCn, ["立即截取", "打开设置", "退出"]),
-            (Lang::Ja, ["今すぐキャプチャ", "設定を開く", "終了"]),
-            (Lang::En, ["Capture now", "Open settings", "Quit"]),
+            (Lang::ZhTw, ["立即擷取", "快捷設定", "開啟設定", "結束"]),
+            (Lang::ZhCn, ["立即截取", "快捷设置", "打开设置", "退出"]),
+            (Lang::Ja, ["今すぐキャプチャ", "クイック設定", "設定を開く", "終了"]),
+            (Lang::En, ["Capture now", "Quick settings", "Open settings", "Quit"]),
         ] {
             scoped(lang, || unsafe {
                 let menu = create_tray_menu(None, false);
                 assert!(!menu.is_null());
-                let labels_in_menu = [MENU_CAPTURE, MENU_SETTINGS, MENU_QUIT].map(|id| {
+                // 「快捷設定」在「開啟設定」正上面。
+                assert_eq!(GetMenuItemID(menu, 1), MENU_QUICK_SETTINGS);
+                assert_eq!(GetMenuItemID(menu, 2), MENU_SETTINGS);
+                let labels_in_menu = [MENU_CAPTURE, MENU_QUICK_SETTINGS, MENU_SETTINGS, MENU_QUIT].map(|id| {
                     let mut text = [0; 32];
                     let length = GetMenuStringW(
                         menu,
@@ -1196,7 +1233,7 @@ mod tests {
             scoped(lang, || unsafe {
                 let menu = create_tray_menu(Some("1.2.3"), false);
                 assert!(!menu.is_null());
-                assert_eq!(GetMenuItemCount(menu), 6);
+                assert_eq!(GetMenuItemCount(menu), 7);
                 assert_eq!(GetMenuItemID(menu, 0), MENU_UPDATE);
                 assert_ne!(GetMenuState(menu, 1, MF_BYPOSITION) & MF_SEPARATOR, 0);
                 assert_eq!(GetMenuItemID(menu, 2), MENU_CAPTURE);
@@ -1207,7 +1244,7 @@ mod tests {
                 DestroyMenu(menu);
 
                 let menu = create_tray_menu(None, false);
-                assert_eq!(GetMenuItemCount(menu), 4);
+                assert_eq!(GetMenuItemCount(menu), 5);
                 assert_eq!(GetMenuItemID(menu, 0), MENU_CAPTURE);
                 DestroyMenu(menu);
             });
@@ -1284,7 +1321,7 @@ mod tests {
         let mut custom = CustomHotkeys::new();
         let [old, added] =
             ["Ctrl+Alt+Shift+F19", "Ctrl+Alt+Shift+F20"].map(|key| key.parse::<Hotkey>().unwrap());
-        let no_builtins = [None, None];
+        let no_builtins = [None, None, None];
         let old_id = *CUSTOM_HOTKEY_IDS.start();
         let added_id = old_id + 1;
         assert_eq!(
@@ -1346,6 +1383,34 @@ mod tests {
         removals.sort_unstable();
         assert_eq!(removals, [old_id, added_id]);
         assert!(custom.bindings.is_empty());
+    }
+
+    #[test]
+    fn custom_hotkeys_never_take_a_builtin_hotkey() {
+        let mut custom = CustomHotkeys::new();
+        let [main, region, quick, free] =
+            ["Ctrl+Shift+Space", "Ctrl+Alt+Space", "Ctrl+Alt+Shift+Space", "Ctrl+Alt+Shift+F19"]
+                .map(|key| key.parse::<Hotkey>().unwrap());
+        let in_use = |key: Hotkey| Err(PlatformError::HotkeyInUse(key.to_string()));
+        let mut registered = Vec::new();
+        let results = custom.replace(
+            &[quick, free, main, region],
+            [Some(main), Some(region), Some(quick)],
+            |_, key| {
+                registered.push(key);
+                true
+            },
+            |_| panic!("nothing to unregister"),
+        );
+        assert_eq!(results, [in_use(quick), Ok(()), in_use(main), in_use(region)]);
+        assert_eq!(registered, [free]);
+        // 「快捷設定」的鍵沒有設定時，同一個組合可以給自訂快捷鍵用。
+        let results = custom.replace(&[free, quick], [Some(main), Some(region), None], |_, _| true, |_| true);
+        assert_eq!(results, [Ok(()), Ok(())]);
+        // 內建的 ID 和自訂的不重疊。
+        for id in HOTKEY_IDS.into_iter().chain(REGION_HOTKEY_IDS).chain(QUICK_HOTKEY_IDS).chain([ESCAPE_ID]) {
+            assert!(!CUSTOM_HOTKEY_IDS.contains(&id), "{id}");
+        }
     }
 
     #[test]

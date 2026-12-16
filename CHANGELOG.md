@@ -7,12 +7,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Installer**: `Piculet-Setup.exe` installs Piculet for the current user only, without administrator rights, and adds a Start menu shortcut, an optional desktop shortcut, and an uninstall entry in Windows Settings. Uninstalling asks whether to also delete the settings, translation memory, and downloaded OCR models. The portable `Piculet.exe` is still provided; both editions support in-app updates and share the same settings.
+- **Live over-the-original display**: Continuous translation can now draw each translation on top of the line it replaces. The overlay follows the text: it is removed when a new line appears or the text leaves the screen, and drawn again when the new translation arrives.
+- **Automatic subtitle detection**: A continuous-translation shortcut can be set to find subtitles by itself inside a large region, even the whole screen. Interface text that stays in place, numbers such as timers and scores, and text that was already on screen when translation started are skipped.
+- **Quick settings**: A small always-on-top panel, opened with its own shortcut (`Ctrl+Alt+Shift+Space` by default) or from the tray menu, for changing the model, prompt, display mode, subtitle appearance, and memory project without leaving the game. It never takes focus.
+- **Memory projects**: Each translation memory is now a project. The project in use is shown and can be switched at any time, including during continuous translation, and projects can be created by name for applications that cannot be identified or that need more than one memory.
+
+### Changed
+
+- **Continuous translation ignores a moving background**: Only pixels that stay still count as text, so movement behind the subtitles no longer triggers new translations, and the same line read slightly differently is no longer sent again.
 
 ---
 
 ### 新增
 
 - **安裝版**：`Piculet-Setup.exe` 僅為目前使用者安裝，不需要系統管理員權限，並建立開始功能表捷徑（可選擇建立桌面捷徑）與 Windows 設定中的解除安裝項目；解除安裝時會詢問是否一併刪除設定、翻譯記憶與已下載的 OCR 模型。免安裝版 `Piculet.exe` 照常提供，兩種版本皆支援程式內更新，且設定互通。
+- **即時覆蓋原文**：連續翻譯可將每一句譯文直接覆蓋於原文位置。出現新的一句或原文自畫面消失時即移除覆蓋，新的譯文回傳後再行顯示。
+- **自動尋找字幕**：連續翻譯的快捷鍵可設定為在大範圍（甚至整個螢幕）內自動尋找字幕，並略過固定不動的介面文字、計時與分數等數字，以及開始翻譯時已顯示於畫面上的文字。
+- **快捷設定**：以專屬快捷鍵（預設為 `Ctrl+Alt+Shift+Space`）或系統匣選單開啟的置頂小視窗，可在不離開遊戲的情況下調整模型、提示詞、顯示方式、字幕外觀與記憶專案，且不會搶占焦點。
+- **記憶專案**：每一份翻譯記憶現為一個專案，可檢視目前使用的專案並隨時切換（連續翻譯進行中亦可）；無法辨識的應用程式，或同一應用程式需要多份記憶時，可自行命名新增專案。
+
+### 變更
+
+- **連續翻譯不受背景移動影響**：僅將靜止不動的像素視為文字，字幕後方的畫面移動不再觸發重新翻譯；同一句文字的辨識結果略有出入時，亦不再重複送出。
 
 ## [0.1.0] - 2026-12-14
 
