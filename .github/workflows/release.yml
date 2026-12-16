@@ -1,6 +1,7 @@
 # 備用的發布流程：平常用 scripts/release.ps1 在本機建置並上傳，這裡只在需要由 GitHub 建置時手動執行。
 # 在 Actions 頁面按 Run workflow，「Use workflow from」選已經推上來的 v* 標籤；
-# 會建置免安裝版並建立草稿 Release，確認內容後在 GitHub 上手動發布。該標籤已經有 Release 時會失敗。
+# 會建置免安裝版與安裝版並建立草稿 Release，確認內容後在 GitHub 上手動發布。該標籤已經有 Release 時會失敗。
+# 安裝版用 runner 預裝的 Inno Setup（iscc 在 PATH 上）編譯 installer/piculet.iss；找不到 iscc 時這一步會失敗。
 # 程式內更新只認 Piculet.exe 這個檔名，並以 GitHub 提供的 SHA-256 驗證，檔名不可更改。
 name: Release
 
@@ -56,6 +57,7 @@ jobs:
           if (-not $notes) { throw "CHANGELOG.md has no section for $version" }
           New-Item -ItemType Directory -Force dist | Out-Null
           Set-Content notes.md $notes -Encoding utf8
+          Add-Content $env:GITHUB_ENV "PICULET_VERSION=$version"
 
       - name: Test
         run: cargo test --locked --workspace
@@ -82,10 +84,22 @@ jobs:
           & "$env:RUNNER_TEMP/$name/cargo-about.exe" generate --fail --locked about.hbs -o dist/THIRD-PARTY-LICENSES.html
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
+      - name: Build the installer
+        run: |
+          $iscc = Get-Command iscc -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) {
+            throw "Inno Setup (iscc) was not found on this runner. Piculet-Setup.exe needs Inno Setup 6.2 or later: https://jrsoftware.org/isdl.php"
+          }
+          Write-Host "Using $($iscc.Path)"
+          & $iscc.Path "/DAppVersion=$env:PICULET_VERSION" "/DSourceExe=$PWD\dist\Piculet.exe" `
+            "/DLicensesHtml=$PWD\dist\THIRD-PARTY-LICENSES.html" "/O$PWD\dist" installer\piculet.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path dist/Piculet-Setup.exe)) { throw "iscc did not create Piculet-Setup.exe" }
+
       - name: Write checksums
         working-directory: dist
         run: |
-          $lines = foreach ($file in 'Piculet.exe', 'THIRD-PARTY-LICENSES.html') {
+          $lines = foreach ($file in 'Piculet.exe', 'Piculet-Setup.exe', 'THIRD-PARTY-LICENSES.html') {
             "$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())  $file"
           }
           [IO.File]::WriteAllText("$PWD/SHA256SUMS.txt", ($lines -join "`n") + "`n")
@@ -95,5 +109,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create $env:GITHUB_REF_NAME dist/Piculet.exe dist/SHA256SUMS.txt dist/THIRD-PARTY-LICENSES.html `
+          gh release create $env:GITHUB_REF_NAME dist/Piculet.exe dist/Piculet-Setup.exe dist/SHA256SUMS.txt dist/THIRD-PARTY-LICENSES.html `
             --draft --verify-tag --title "Piculet $env:GITHUB_REF_NAME" --notes-file notes.md

@@ -2,6 +2,18 @@
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project follows [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Installer**: `Piculet-Setup.exe` installs Piculet for the current user only, without administrator rights, and adds a Start menu shortcut, an optional desktop shortcut, and an uninstall entry in Windows Settings. Uninstalling asks whether to also delete the settings, translation memory, and downloaded OCR models. The portable `Piculet.exe` is still provided; both editions support in-app updates and share the same settings.
+
+---
+
+### 新增
+
+- **安裝版**：`Piculet-Setup.exe` 僅為目前使用者安裝，不需要系統管理員權限，並建立開始功能表捷徑（可選擇建立桌面捷徑）與 Windows 設定中的解除安裝項目；解除安裝時會詢問是否一併刪除設定、翻譯記憶與已下載的 OCR 模型。免安裝版 `Piculet.exe` 照常提供，兩種版本皆支援程式內更新，且設定互通。
+
 ## [0.1.0] - 2026-12-14
 
 First public release.

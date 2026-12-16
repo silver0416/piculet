@@ -244,6 +244,7 @@ struct State {
     region_hotkey: RegisteredHotkey,
     custom_hotkeys: RefCell<CustomHotkeys>,
     escape: Cell<bool>,
+    quit_requested: Cell<bool>,
     stopping: Cell<bool>,
     shutdown_reply: RefCell<Option<Reply<()>>>,
 }
@@ -521,7 +522,24 @@ impl State {
     }
 
     fn send(&self, event: SystemEvent) {
+        if self.quit_requested.get() {
+            return;
+        }
+        if event == SystemEvent::Quit {
+            self.quit_requested.set(true);
+            // An external close request may arrive while the tray menu owns a message loop.
+            unsafe { EndMenu() };
+        }
         let _ = self.events.try_send(event);
+    }
+}
+
+fn shutdown_message(msg: u32, wparam: WPARAM) -> Option<(LRESULT, Option<SystemEvent>)> {
+    match msg {
+        WM_CLOSE => Some((0, Some(SystemEvent::Quit))),
+        WM_QUERYENDSESSION => Some((1, None)),
+        WM_ENDSESSION => Some((0, (wparam != 0).then_some(SystemEvent::Quit))),
+        _ => None,
     }
 }
 
@@ -604,6 +622,7 @@ fn create_service(
             region_hotkey: RegisteredHotkey::new(REGION_HOTKEY_IDS),
             custom_hotkeys: RefCell::new(CustomHotkeys::new()),
             escape: Cell::new(false),
+            quit_requested: Cell::new(false),
             stopping: Cell::new(false),
             shutdown_reply: RefCell::new(None),
         });
@@ -650,6 +669,13 @@ unsafe extern "system" fn window_proc(
         let Some(state) = state.as_ref() else {
             return DefWindowProcW(hwnd, msg, wparam, lparam);
         };
+        if let Some((response, event)) = shutdown_message(msg, wparam) {
+            if let Some(event) = event {
+                state.send(event);
+            }
+            // Keep the service window alive until the app sends Command::Shutdown.
+            return response;
+        }
         match msg {
             RUN_COMMAND => state.run_command(hwnd),
             WM_HOTKEY if wparam == ESCAPE_ID as usize && state.escape.get() => {
@@ -1085,6 +1111,21 @@ mod tests {
                 count.checked_sub(1)
             })
             .is_ok()
+    }
+
+    #[test]
+    fn shutdown_messages_use_the_existing_quit_event() {
+        assert_eq!(
+            shutdown_message(WM_CLOSE, 0),
+            Some((0, Some(SystemEvent::Quit)))
+        );
+        assert_eq!(shutdown_message(WM_QUERYENDSESSION, 0), Some((1, None)));
+        assert_eq!(shutdown_message(WM_ENDSESSION, 0), Some((0, None)));
+        assert_eq!(
+            shutdown_message(WM_ENDSESSION, 1),
+            Some((0, Some(SystemEvent::Quit)))
+        );
+        assert_eq!(shutdown_message(WM_DESTROY, 0), None);
     }
 
     #[test]

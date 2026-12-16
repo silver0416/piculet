@@ -49,13 +49,13 @@ Write commit messages in English, following [Conventional Commits](https://www.c
 
 ## Releasing
 
-Releases are built on the maintainer's machine and uploaded as a draft:
+Releases are built on the maintainer's machine and uploaded as a draft. Building the installer requires [Inno Setup](https://jrsoftware.org/isdl.php) 6.2 or later; the script finds `ISCC.exe` on `PATH` or in the default installation folder.
 
 1. Update the version in `Cargo.toml` and add a matching section to `CHANGELOG.md`, then commit and push to `main`.
-2. Run `powershell -ExecutionPolicy Bypass -File scripts/release.ps1`. It runs the tests, builds the portable executable with local paths removed, verifies it, creates the tag `v<version>`, and uploads a draft release. Add `-NoUpload` to build and verify without tagging or uploading.
+2. Run `powershell -ExecutionPolicy Bypass -File scripts/release.ps1`. It runs the tests, builds the portable executable with local paths removed, verifies it, builds the installer `Piculet-Setup.exe` from `installer/piculet.iss`, creates the tag `v<version>`, and uploads a draft release with `Piculet.exe`, `Piculet-Setup.exe`, `THIRD-PARTY-LICENSES.html`, and `SHA256SUMS.txt`. Add `-NoUpload` to build and verify both files without tagging or uploading.
 3. Review the draft on GitHub and publish it.
 
-The `Release` workflow does the same on a GitHub runner and is kept as a fallback. Run it manually from a pushed version tag.
+The `Release` workflow does the same on a GitHub runner, using the Inno Setup preinstalled there, and is kept as a fallback. Run it manually from a pushed version tag.
 
 ---
 
@@ -110,10 +110,10 @@ Commit 訊息請以英文撰寫，並採用 [Conventional Commits](https://www.c
 
 ## 發布
 
-發布版本由維護者在本機建置，並上傳為草稿：
+發布版本由維護者在本機建置，並上傳為草稿。建置安裝版需要 [Inno Setup](https://jrsoftware.org/isdl.php) 6.2 以上；指令碼會從 `PATH` 或預設安裝資料夾尋找 `ISCC.exe`。
 
 1. 更新 `Cargo.toml` 的版本號，並在 `CHANGELOG.md` 新增對應的段落，commit 後推送至 `main`。
-2. 執行 `powershell -ExecutionPolicy Bypass -File scripts/release.ps1`。指令碼會執行測試、建置已移除本機路徑的免安裝版、驗證執行檔、建立標籤 `v<版本>`，並上傳草稿 Release。加上 `-NoUpload` 則只建置與驗證，不建立標籤也不上傳。
+2. 執行 `powershell -ExecutionPolicy Bypass -File scripts/release.ps1`。指令碼會執行測試、建置已移除本機路徑的免安裝版、驗證執行檔、以 `installer/piculet.iss` 建置安裝版 `Piculet-Setup.exe`、建立標籤 `v<版本>`，並上傳包含 `Piculet.exe`、`Piculet-Setup.exe`、`THIRD-PARTY-LICENSES.html` 與 `SHA256SUMS.txt` 的草稿 Release。加上 `-NoUpload` 則只建置與驗證這兩個執行檔，不建立標籤也不上傳。
 3. 在 GitHub 上確認草稿內容後發布。
 
-`Release` 工作流程會在 GitHub 的執行機上執行相同的步驟，保留作為備用；需要時請從已推送的版本標籤手動執行。
+`Release` 工作流程會在 GitHub 的執行機上執行相同的步驟（使用執行機預先安裝的 Inno Setup），保留作為備用；需要時請從已推送的版本標籤手動執行。

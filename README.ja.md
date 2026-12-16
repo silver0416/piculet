@@ -30,18 +30,24 @@
 
 ## ダウンロード
 
-**[最新版をダウンロード（Piculet.exe / Windows x64）](https://github.com/silver0416/piculet/releases/latest/download/Piculet.exe)**
+**[インストーラー版をダウンロード（Piculet-Setup.exe / Windows x64）](https://github.com/silver0416/piculet/releases/latest/download/Piculet-Setup.exe)**（通常はこちらをおすすめします）
+
+**[ポータブル版をダウンロード（Piculet.exe / Windows x64）](https://github.com/silver0416/piculet/releases/latest/download/Piculet.exe)**
 
 リリースノートやチェックサム、サードパーティライセンス一覧は [GitHub Releases](https://github.com/silver0416/piculet/releases/latest) から入手できます。
 
-- **インストール不要**：単一の実行ファイルです。書き込み可能な任意のフォルダ（例：`D:\Tools\Piculet\`）に配置して実行してください。アプリ内更新を正常に動作させるため、`Program Files` など管理者権限が必要なフォルダは避けてください。
+- **インストーラー版**（推奨）：現在のユーザーにのみインストールされ、管理者権限は不要です。スタートメニューにショートカットが追加され、デスクトップのショートカットも選択して作成できます。Windows の「**設定 → アプリ**」からアンインストールできます。
+- **ポータブル版**：インストール不要の単一の実行ファイルです。書き込み可能な任意のフォルダ（例：`D:\Tools\Piculet\`）に配置して実行してください。アプリ内更新を正常に動作させるため、`Program Files` など管理者権限が必要なフォルダは避けてください。
+- **更新と設定**：どちらの版もアプリ内更新に対応しており、設定も共通です。
 - **動作環境**：Windows 10（バージョン 2004 以降）または Windows 11、64 ビット（x64）。
-- **SmartScreen 警告について**：コード署名が施されていないため、初回起動時に Windows SmartScreen の警告が表示される場合があります。「**詳細情報**」→「**実行**」をクリックして起動してください。
-- **ハッシュ値の検証**：リリースページから `SHA256SUMS.txt` を取得し、PowerShell で以下の出力と照合できます。
+- **SmartScreen 警告について**：インストーラーと実行ファイルにはコード署名が施されていないため、初回起動時に Windows SmartScreen の警告が表示される場合があります。「**詳細情報**」→「**実行**」をクリックして起動してください。
+- **ハッシュ値の検証**：リリースページから `SHA256SUMS.txt` を取得し、PowerShell で以下の出力と照合できます（ファイル名はダウンロードしたものに置き換えてください）。
   ```powershell
-  Get-FileHash .\Piculet.exe -Algorithm SHA256
+  Get-FileHash .\Piculet-Setup.exe -Algorithm SHA256
   ```
-- **アンインストール**：「設定 → 一般」で「Windows の起動時に自動起動」をオフにし、通知領域の右クリックメニューから「終了」を選んだあと、`Piculet.exe`、設定フォルダ `%APPDATA%\Piculet`、モデルフォルダ `%LOCALAPPDATA%\Piculet`（PaddleOCR をダウンロードした場合）を削除します。
+- **アンインストール**：
+  - **インストーラー版**：Windows の「**設定 → アプリ**」から Piculet をアンインストールします。設定、翻訳メモリ、ダウンロード済みの OCR モデルも削除するかどうかを確認するメッセージが表示されます。
+  - **ポータブル版**：「設定 → 一般」で「Windows の起動時に自動起動」をオフにし、通知領域の右クリックメニューから「終了」を選んだあと、`Piculet.exe`、設定フォルダ `%APPDATA%\Piculet`、モデルフォルダ `%LOCALAPPDATA%\Piculet`（PaddleOCR をダウンロードした場合）を削除します。
 
 ## 特長
 

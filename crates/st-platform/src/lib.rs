@@ -15,6 +15,8 @@ mod capture;
 mod foreground;
 mod hotkey;
 #[cfg(windows)]
+mod installed_version;
+#[cfg(windows)]
 mod region;
 #[cfg(windows)]
 mod service;
@@ -705,6 +707,17 @@ pub fn is_autostart_enabled() -> bool {
     return win32::is_autostart_enabled();
     #[cfg(not(windows))]
     false
+}
+
+/// 同步目前使用者已安裝的 Piculet 版本。只有本次執行檔位於登記的安裝目錄才更新。
+pub fn sync_installed_version(version: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    return installed_version::sync(version);
+    #[cfg(not(windows))]
+    {
+        let _ = version;
+        Err(std::io::ErrorKind::Unsupported.into())
+    }
 }
 
 /// 單一實例鎖（具名 Mutex "Local\\Piculet.singleton"）。已經有另一個實例時回傳 None。

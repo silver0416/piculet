@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Builds the portable Piculet.exe on this machine and uploads it to GitHub as a draft release.
+Builds Piculet.exe and Piculet-Setup.exe on this machine and uploads them to GitHub as a draft release.
 
 .DESCRIPTION
 Does what .github/workflows/release.yml does, without waiting for a hosted runner:
@@ -11,15 +11,19 @@ Does what .github/workflows/release.yml does, without waiting for a hosted runne
   4. Builds the portable executable with local paths remapped, so that the user
      name and folder layout of this machine do not end up inside the binary.
   5. Verifies the executable: no Visual C++ runtime dependency, no local paths.
-  6. Generates THIRD-PARTY-LICENSES.html and SHA256SUMS.txt.
-  7. Creates and pushes the tag v<version>, then creates the draft release.
+  6. Generates THIRD-PARTY-LICENSES.html.
+  7. Builds the installer Piculet-Setup.exe from installer/piculet.iss with
+     Inno Setup 6.2 or later (https://jrsoftware.org/isdl.php), and checks it
+     for local paths too. Inno Setup is not installed by this script.
+  8. Writes SHA256SUMS.txt for the three files.
+  9. Creates and pushes the tag v<version>, then creates the draft release.
 
 The in-app updater only accepts an asset named Piculet.exe and verifies it with
 the SHA-256 digest GitHub computes for it. Do not rename the asset.
 
 .PARAMETER NoUpload
-Build and verify only. Nothing is tagged, pushed, or uploaded, and the git
-checks are reduced to warnings. The files are left in dist/.
+Build and verify only, including the installer. Nothing is tagged, pushed, or
+uploaded, and the git checks are reduced to warnings. The files are left in dist/.
 
 .PARAMETER SkipTests
 Skip the test run.
@@ -75,6 +79,60 @@ function Stop-OrWarn([string]$Message) {
     if ($NoUpload) { Write-Warning $Message } else { throw $Message }
 }
 
+# Fails if the file contains the user profile or repository path of this machine,
+# as UTF-8/ANSI or UTF-16LE text.
+function Assert-NoLocalPath([string]$Path) {
+    $name = Split-Path -Leaf $Path
+    # Latin-1 maps every byte to one character, so byte offsets and text offsets agree.
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path))
+    $user = Split-Path -Leaf $env:USERPROFILE
+    $needles = @(
+        $env:USERPROFILE,
+        $env:USERPROFILE.Replace('\', '/'),
+        "\Users\$user",
+        "/Users/$user",
+        $Root,
+        $Root.Replace('\', '/')
+    ) | Select-Object -Unique
+    $leaks = @()
+    foreach ($needle in $needles) {
+        $wide = ($needle.ToCharArray() -join [char]0)
+        foreach ($form in @($needle, $wide)) {
+            $at = $text.IndexOf($form, [StringComparison]::OrdinalIgnoreCase)
+            if ($at -ge 0) {
+                $from = [Math]::Max(0, $at - 20)
+                $length = [Math]::Min(160, $text.Length - $from)
+                $context = ($text.Substring($from, $length) -replace '[^\x20-\x7e]', '.')
+                $leaks += "  $needle  near: $context"
+                break
+            }
+        }
+    }
+    if ($leaks.Count) {
+        Write-Host ($leaks -join "`n")
+        throw "$name contains paths from this machine. It was not uploaded."
+    }
+    Write-Host "No local paths in $name"
+}
+
+# ISCC.exe from PATH, or from the default folders of Inno Setup 7, then 6
+# (installed for all users or for the current user only), so that the newer
+# compiler wins when both are installed.
+function Find-InnoCompiler {
+    $command = Get-Command 'ISCC.exe' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($command) { return $command.Path }
+    $folders = @(${env:ProgramFiles(x86)}, $env:ProgramFiles, (Join-Path $env:LOCALAPPDATA 'Programs')) |
+        Where-Object { $_ }
+    foreach ($major in '7', '6') {
+        foreach ($folder in $folders) {
+            $candidate = Join-Path $folder "Inno Setup $major\ISCC.exe"
+            if (Test-Path $candidate) { return $candidate }
+        }
+    }
+    throw ('Inno Setup 6.2 or later is required to build Piculet-Setup.exe, but ISCC.exe was not found ' +
+        'on PATH or in the usual folders. Install it from https://jrsoftware.org/isdl.php, then run this script again.')
+}
+
 # ---------------------------------------------------------------- version and notes
 
 Write-Step 'Version and changelog'
@@ -126,6 +184,11 @@ if (-not $NoUpload) {
     }
 }
 Write-Host "HEAD $($head.Substring(0, 7)) on $branch"
+
+# Looked up before the build so that a missing compiler fails right away.
+Write-Step 'Inno Setup'
+$iscc = Find-InnoCompiler
+Write-Host $iscc
 
 # ---------------------------------------------------------------- tests
 
@@ -186,7 +249,8 @@ try {
     foreach ($var in $cVars) { [Environment]::SetEnvironmentVariable($var, $cSaved[$var]) }
 }
 
-foreach ($name in 'Piculet.exe', 'SHA256SUMS.txt', 'THIRD-PARTY-LICENSES.html') {
+$Assets = @('Piculet.exe', 'Piculet-Setup.exe', 'THIRD-PARTY-LICENSES.html')
+foreach ($name in $Assets + 'SHA256SUMS.txt') {
     $old = Join-Path $Dist $name
     if (Test-Path $old) { Remove-Item $old -Confirm:$false }
 }
@@ -196,44 +260,12 @@ Copy-Item (Join-Path $BuildDir "$Target\release\piculet.exe") $exe
 # ---------------------------------------------------------------- verify the executable
 
 Write-Step 'Verify the executable'
-$bytes = [IO.File]::ReadAllBytes($exe)
-# Latin-1 maps every byte to one character, so byte offsets and text offsets agree.
-$text = [Text.Encoding]::GetEncoding(28591).GetString($bytes)
-
+$text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($exe))
 if ($text -match '(?i)(VCRUNTIME|MSVCP|CONCRT)\d+\w*\.dll') {
     throw "Piculet.exe depends on $($Matches[0])"
 }
 Write-Host 'No Visual C++ runtime dependency'
-
-$user = Split-Path -Leaf $env:USERPROFILE
-$needles = @(
-    $env:USERPROFILE,
-    $env:USERPROFILE.Replace('\', '/'),
-    "\Users\$user",
-    "/Users/$user",
-    $Root,
-    $Root.Replace('\', '/')
-) | Select-Object -Unique
-$leaks = @()
-foreach ($needle in $needles) {
-    # The same text as UTF-8/ANSI and as UTF-16LE.
-    $wide = ($needle.ToCharArray() -join [char]0)
-    foreach ($form in @($needle, $wide)) {
-        $at = $text.IndexOf($form, [StringComparison]::OrdinalIgnoreCase)
-        if ($at -ge 0) {
-            $from = [Math]::Max(0, $at - 20)
-            $length = [Math]::Min(160, $text.Length - $from)
-            $context = ($text.Substring($from, $length) -replace '[^\x20-\x7e]', '.')
-            $leaks += "  $needle  near: $context"
-            break
-        }
-    }
-}
-if ($leaks.Count) {
-    Write-Host ($leaks -join "`n")
-    throw 'Piculet.exe contains paths from this machine. It was not uploaded.'
-}
-Write-Host 'No local paths in the executable'
+Assert-NoLocalPath $exe
 
 # ---------------------------------------------------------------- third-party licenses
 
@@ -253,18 +285,29 @@ if (-not (Test-Path $about)) {
     & (Join-Path $env:SystemRoot 'System32\tar.exe') -xzf $archive -C $ToolsDir
     Assert-ExitCode 'tar'
 }
-& $about generate --fail --locked about.hbs -o (Join-Path $Dist 'THIRD-PARTY-LICENSES.html')
+$licenses = Join-Path $Dist 'THIRD-PARTY-LICENSES.html'
+& $about generate --fail --locked about.hbs -o $licenses
 Assert-ExitCode 'cargo-about'
+
+# ---------------------------------------------------------------- installer
+
+Write-Step 'Build the installer'
+# The defaults in installer/piculet.iss are the release values; only the version and files are passed.
+& $iscc "/DAppVersion=$version" "/DSourceExe=$exe" "/DLicensesHtml=$licenses" "/O$Dist" (Join-Path $Root 'installer\piculet.iss')
+Assert-ExitCode 'ISCC'
+$setup = Join-Path $Dist 'Piculet-Setup.exe'
+if (-not (Test-Path $setup)) { throw 'ISCC did not create Piculet-Setup.exe' }
+Assert-NoLocalPath $setup
 
 # ---------------------------------------------------------------- checksums
 
-$lines = foreach ($name in 'Piculet.exe', 'THIRD-PARTY-LICENSES.html') {
+$lines = foreach ($name in $Assets) {
     "$((Get-FileHash (Join-Path $Dist $name) -Algorithm SHA256).Hash.ToLower())  $name"
 }
 [IO.File]::WriteAllText((Join-Path $Dist 'SHA256SUMS.txt'), ($lines -join "`n") + "`n", $Utf8NoBom)
 
 Write-Step 'Files'
-Get-ChildItem $Dist | Where-Object { $_.Name -in 'Piculet.exe', 'SHA256SUMS.txt', 'THIRD-PARTY-LICENSES.html' } |
+Get-ChildItem $Dist | Where-Object { $_.Name -in ($Assets + 'SHA256SUMS.txt') } |
     ForEach-Object { Write-Host ("{0,12:N0} bytes  {1}" -f $_.Length, $_.Name) }
 Write-Host ($lines -join "`n")
 
@@ -289,8 +332,8 @@ $notesFile = Join-Path $BuildDir 'notes.md'
 [IO.File]::WriteAllText($notesFile, $notes + "`n", $Utf8NoBom)
 $mode = @()
 if (-not $Publish) { $mode = @('--draft') }
-gh release create $tag (Join-Path $Dist 'Piculet.exe') (Join-Path $Dist 'SHA256SUMS.txt') `
-    (Join-Path $Dist 'THIRD-PARTY-LICENSES.html') @mode --verify-tag --title "Piculet $tag" --notes-file $notesFile
+$uploads = foreach ($name in $Assets + 'SHA256SUMS.txt') { Join-Path $Dist $name }
+gh release create $tag @uploads @mode --verify-tag --title "Piculet $tag" --notes-file $notesFile
 Assert-ExitCode 'gh release create'
 
 $elapsed = [int]((Get-Date) - $Started).TotalSeconds

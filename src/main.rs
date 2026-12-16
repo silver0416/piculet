@@ -38,6 +38,12 @@ fn main() {
         return;
     };
 
+    if !cfg!(debug_assertions)
+        && let Err(e) = st_platform::sync_installed_version(env!("CARGO_PKG_VERSION"))
+    {
+        log::warn!("同步安裝版的登錄版本失敗：{e}");
+    }
+
     // 改名遷移（PixCue、screenTrans → Piculet）：舊的設定資料夾與 PaddleOCR 模型資料夾改名成新的，API 金鑰等設定照舊。
     for result in st_config::migrate_legacy_dirs() {
         match result {

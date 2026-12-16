@@ -30,18 +30,24 @@
 
 ## Download
 
-**[Download Latest Release (Piculet.exe, Windows x64)](https://github.com/silver0416/piculet/releases/latest/download/Piculet.exe)**
+**[Download the installer (Piculet-Setup.exe, Windows x64)](https://github.com/silver0416/piculet/releases/latest/download/Piculet-Setup.exe)** (recommended)
+
+**[Download the portable version (Piculet.exe, Windows x64)](https://github.com/silver0416/piculet/releases/latest/download/Piculet.exe)**
 
 See [GitHub Releases](https://github.com/silver0416/piculet/releases/latest) for release notes, checksums, and third-party license notices.
 
+- **Installer** (recommended): Installs Piculet for the current user only and does not require administrator rights. It adds a Start menu shortcut and an entry in Windows **Settings → Apps** for uninstalling, and can also create a desktop shortcut if you choose.
 - **Portable**: Single standalone executable with no installer. Place it in any writable folder (for example `D:\Tools\Piculet\`) and run it directly. Avoid protected folders such as `Program Files` so in-app updates can replace the binary without elevation.
+- **Updates and settings**: Both editions support in-app updates and share the same settings.
 - **System requirements**: Windows 10 (version 2004 or later) or Windows 11, 64-bit (x64).
-- **Windows SmartScreen**: The binary is not code-signed, so SmartScreen may show a warning on first launch. Click **More info** → **Run anyway** to continue.
-- **Verify integrity**: Download `SHA256SUMS.txt` from the release page and compare it against the output of:
+- **Windows SmartScreen**: The installer and the executable are not code-signed, so SmartScreen may show a warning on first launch. Click **More info** → **Run anyway** to continue.
+- **Verify integrity**: Download `SHA256SUMS.txt` from the release page and compare it against the output of the following command (replace the file name with the one you downloaded):
   ```powershell
-  Get-FileHash .\Piculet.exe -Algorithm SHA256
+  Get-FileHash .\Piculet-Setup.exe -Algorithm SHA256
   ```
-- **Uninstall**: Disable **Launch at startup** under **Settings → General**, select **Quit** from the system tray menu, and delete `Piculet.exe`, `%APPDATA%\Piculet` (settings), and `%LOCALAPPDATA%\Piculet` (optional PaddleOCR models).
+- **Uninstall**:
+  - **Installer**: Uninstall Piculet from Windows **Settings → Apps**. You will be asked whether to also delete your settings, translation memory, and downloaded OCR models.
+  - **Portable**: Disable **Launch at startup** under **Settings → General**, select **Quit** from the system tray menu, and delete `Piculet.exe`, `%APPDATA%\Piculet` (settings), and `%LOCALAPPDATA%\Piculet` (optional PaddleOCR models).
 
 ## Highlights
 

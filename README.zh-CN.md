@@ -30,18 +30,24 @@
 
 ## 下载
 
-**[下载最新版本（Piculet.exe，Windows x64）](https://github.com/silver0416/piculet/releases/latest/download/Piculet.exe)**
+**[下载安装版（Piculet-Setup.exe，Windows x64）](https://github.com/silver0416/piculet/releases/latest/download/Piculet-Setup.exe)**（推荐大多数用户使用）
+
+**[下载免安装版（Piculet.exe，Windows x64）](https://github.com/silver0416/piculet/releases/latest/download/Piculet.exe)**
 
 历史版本、校验文件与第三方许可清单请见 [GitHub Releases](https://github.com/silver0416/piculet/releases/latest)。
 
-- **免安装**：单个可执行文件，放入任意可写入的文件夹（例如 `D:\Tools\Piculet\`）即可直接运行；请勿放在需要管理员权限的目录（如 `Program Files`），以免无法执行应用内更新。
+- **安装版**（推荐）：仅为当前用户安装，无需管理员权限；会创建开始菜单快捷方式，并可选择创建桌面快捷方式；可在 Windows“**设置 → 应用**”中卸载。
+- **免安装版**：单个可执行文件，放入任意可写入的文件夹（例如 `D:\Tools\Piculet\`）即可直接运行；请勿放在需要管理员权限的目录（如 `Program Files`），以免无法执行应用内更新。
+- **更新与设置**：两种版本均支持应用内更新，且设置互通。
 - **系统要求**：Windows 10（2004 及以上）或 Windows 11，64 位（x64）。
-- **SmartScreen 提示**：由于可执行文件未进行代码签名，首次运行时 Windows SmartScreen 可能会弹出警告；点击“**更多信息**”→“**仍要运行**”即可继续。
-- **校验文件哈希**：可从 Releases 页面下载 `SHA256SUMS.txt`，并在 PowerShell 中执行以下命令核对输出：
+- **SmartScreen 提示**：由于安装程序与可执行文件均未进行代码签名，首次运行时 Windows SmartScreen 可能会弹出警告；点击“**更多信息**”→“**仍要运行**”即可继续。
+- **校验文件哈希**：可从 Releases 页面下载 `SHA256SUMS.txt`，并在 PowerShell 中执行以下命令核对输出（请将文件名替换为您下载的文件）：
   ```powershell
-  Get-FileHash .\Piculet.exe -Algorithm SHA256
+  Get-FileHash .\Piculet-Setup.exe -Algorithm SHA256
   ```
-- **卸载方式**：先在“设置 → 常规”中关闭“开机时自动启动”，在系统托盘右键菜单中选择“退出”，然后删除 `Piculet.exe`、设置目录 `%APPDATA%\Piculet` 以及模型目录 `%LOCALAPPDATA%\Piculet`（如曾下载 PaddleOCR 模型）。
+- **卸载方式**：
+  - **安装版**：在 Windows“**设置 → 应用**”中卸载 Piculet；卸载时会询问是否同时删除设置、翻译记忆和已下载的 OCR 模型。
+  - **免安装版**：先在“设置 → 常规”中关闭“开机时自动启动”，在系统托盘右键菜单中选择“退出”，然后删除 `Piculet.exe`、设置目录 `%APPDATA%\Piculet` 以及模型目录 `%LOCALAPPDATA%\Piculet`（如曾下载 PaddleOCR 模型）。
 
 ## 特色功能
 

@@ -511,6 +511,11 @@ impl AppState {
     /// 結束程式：寫好設定、移除系統匣圖示與快捷鍵。
     pub fn quit(&mut self, cx: &mut Context<Self>) {
         self.flush_save();
+        self.region_task = None;
+        if let Some(mut session) = self.current.take() {
+            session.stop();
+        }
+        drop(self.watch.take());
         if let Some(sys) = self.system() {
             sys.shutdown();
         }
